@@ -3,7 +3,7 @@ Layer 1: Agent 3 — Competitor Intelligence Agent
 Analyzes 5 real or closely analogous competitors and identifies market gaps.
 Uses SerpAPI to discover real competitors and their pricing.
 """
-from backend.agents.base import BaseAgent, Research, source_urls
+from backend.agents.types import Research
 from backend.context import AgentInputs
 from backend.tools.search import search_web
 
@@ -49,27 +49,21 @@ Output EXACTLY this JSON:
 """
 
 
-class Agent3_Competitors(BaseAgent):
-    name = "Agent3_Competitors"
+async def fetch_research(ctx: AgentInputs) -> Research:
+    idea = ctx.startup_idea
+    startup = idea.get("startup_name", "startup")
+    domain = ctx.domain or "software"
+    query = f"{startup} competitors alternatives {domain} pricing"
+    search_res = await search_web(query, num_results=8)
+    return search_res
 
-    async def fetch_research(self, ctx: AgentInputs) -> Research:
-        idea = ctx.startup_idea
-        startup = idea.get("startup_name", "startup")
-        domain = ctx.domain or "software"
-        query = f"{startup} competitors alternatives {domain} pricing"
-        search_res = await search_web(query, num_results=8, caller=self.name)
-        return Research(search_res, {"serpapi_sources": source_urls(search_res)})
-
-    def build_prompt(self, ctx: AgentInputs, external_research: str = "") -> str:
-        idea = ctx.startup_idea
-        block = f"\nExternal Research (real competitors and pricing - use these when possible):\n{external_research}\n" if external_research else ""
-        return PROMPT_TEMPLATE.format(
-            startup_name=idea.get("startup_name", "Our Startup"),
-            problem_refined=ctx.problem_refined,
-            domain=ctx.domain or "General",
-            value_prop=idea.get("value_proposition", ""),
-            external_research_block=block,
-        )
-
-    def parse_output(self, raw: str) -> dict:
-        return self.extract_json(raw)
+def build_prompt(ctx: AgentInputs, external_research: str = "") -> str:
+    idea = ctx.startup_idea
+    block = f"\nExternal Research (real competitors and pricing - use these when possible):\n{external_research}\n" if external_research else ""
+    return PROMPT_TEMPLATE.format(
+        startup_name=idea.get("startup_name", "Our Startup"),
+        problem_refined=ctx.problem_refined,
+        domain=ctx.domain or "General",
+        value_prop=idea.get("value_proposition", ""),
+        external_research_block=block,
+    )

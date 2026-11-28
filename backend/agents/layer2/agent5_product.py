@@ -2,7 +2,7 @@
 Layer 2: Agent 5 — Product Designer
 Defines core features, UX flows, and design principles.
 """
-from backend.agents.base import BaseAgent
+
 from backend.context import AgentInputs
 
 
@@ -56,21 +56,15 @@ Output EXACTLY this JSON:
 """
 
 
-class Agent5_ProductDesigner(BaseAgent):
-    name = "Agent5_ProductDesigner"
-
-    def build_prompt(self, ctx: AgentInputs, external_research: str = "") -> str:
-        idea = ctx.startup_idea
-        personas = ctx.customer_personas
-        primary = personas[0].get("name", "Primary user") if personas else "Primary user"
-        secondary = personas[1].get("name", "Secondary user") if len(personas) > 1 else "Secondary user"
-        return PROMPT_TEMPLATE.format(
-            startup_name=idea.get("startup_name", "Our Startup"),
-            problem_refined=ctx.problem_refined,
-            value_prop=idea.get("value_proposition", ""),
-            primary_persona=primary,
-            secondary_persona=secondary,
-        )
-
-    def parse_output(self, raw: str) -> dict:
-        return self.extract_json(raw)
+def build_prompt(ctx: AgentInputs, external_research: str = "") -> str:
+    idea = ctx.startup_idea
+    personas = ctx.customer_personas
+    primary = personas[0].get("name", "Primary user") if personas else "Primary user"
+    secondary = personas[1].get("name", "Secondary user") if len(personas) > 1 else "Secondary user"
+    return PROMPT_TEMPLATE.format(
+        startup_name=idea.get("startup_name", "Our Startup"),
+        problem_refined=ctx.problem_refined,
+        value_prop=idea.get("value_proposition", ""),
+        primary_persona=primary,
+        secondary_persona=secondary,
+    )

@@ -3,7 +3,7 @@ Layer 2: Agent 9 — Financial Projection Analyst (parallel-eligible)
 Builds 12-month P&L projection with unit economics.
 Uses FRED for interest rates, inflation, and macro context.
 """
-from backend.agents.base import BaseAgent, Research
+from backend.agents.types import Research
 from backend.agents.investor_metrics import format_metric
 from backend.context import AgentInputs
 from backend.tools.fred_client import fetch_fred_data
@@ -77,32 +77,26 @@ Use null for unavailable summary metrics.
 """
 
 
-class Agent9_Financials(BaseAgent):
-    name = "Agent9_Financials"
+async def fetch_research(ctx: AgentInputs) -> Research:
+    fred_res = await fetch_fred_data()
+    return fred_res
 
-    async def fetch_research(self, ctx: AgentInputs) -> Research:
-        fred_res = await fetch_fred_data(caller=self.name)
-        return Research(fred_res, {"fred_data": fred_res})
-
-    def build_prompt(self, ctx: AgentInputs, external_research: str = "") -> str:
-        idea = ctx.startup_idea
-        market = ctx.market_research
-        biz = ctx.business_model
-        pricing = ctx.pricing_strategy
-        tiers = [
-            f"{t.get('tier_name', '?')}: ${t.get('price_monthly_usd', 0)}/mo"
-            for t in pricing.get("tiers", [])
-        ]
-        acq = biz.get("customer_acquisition_strategy") or {}
-        channels = acq.get("primary_channel", "direct outreach") if isinstance(acq, dict) else str(biz.get("gtm_channels", "direct outreach"))
-        block = f"\nCurrent Economic Data (use for cost of capital, inflation assumptions):\n{external_research}\n" if external_research else ""
-        return PROMPT_TEMPLATE.format(
-            startup_name=idea.get("startup_name", "Our Startup"),
-            pricing_tiers=", ".join(tiers) if tiers else "Unavailable",
-            sam=format_metric(market.get("sam_usd_billions"), "${:g}B"),
-            gtm_channels=str(channels),
-            external_research_block=block,
-        )
-
-    def parse_output(self, raw: str) -> dict:
-        return self.extract_json(raw)
+def build_prompt(ctx: AgentInputs, external_research: str = "") -> str:
+    idea = ctx.startup_idea
+    market = ctx.market_research
+    biz = ctx.business_model
+    pricing = ctx.pricing_strategy
+    tiers = [
+        f"{t.get('tier_name', '?')}: ${t.get('price_monthly_usd', 0)}/mo"
+        for t in pricing.get("tiers", [])
+    ]
+    acq = biz.get("customer_acquisition_strategy") or {}
+    channels = acq.get("primary_channel", "direct outreach") if isinstance(acq, dict) else str(biz.get("gtm_channels", "direct outreach"))
+    block = f"\nCurrent Economic Data (use for cost of capital, inflation assumptions):\n{external_research}\n" if external_research else ""
+    return PROMPT_TEMPLATE.format(
+        startup_name=idea.get("startup_name", "Our Startup"),
+        pricing_tiers=", ".join(tiers) if tiers else "Unavailable",
+        sam=format_metric(market.get("sam_usd_billions"), "${:g}B"),
+        gtm_channels=str(channels),
+        external_research_block=block,
+    )

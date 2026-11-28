@@ -2,7 +2,7 @@
 Layer 3: Agent 12 — Database Schema Designer
 Designs database tables, relationships, and indexes.
 """
-from backend.agents.base import BaseAgent
+
 from backend.context import AgentInputs
 
 
@@ -44,25 +44,19 @@ Output EXACTLY this JSON:
 """
 
 
-class Agent12_DatabaseSchema(BaseAgent):
-    name = "Agent12_DatabaseSchema"
-
-    def build_prompt(self, ctx: AgentInputs, external_research: str = "") -> str:
-        idea = ctx.startup_idea
-        product = ctx.product_design
-        biz = ctx.business_model
-        personas = ctx.customer_personas
-        features = [f.get("feature", "") for f in product.get("must_have_features", [])[:5]]
-        primary = personas[0].get("name", "Primary user") if personas else "Primary user"
-        secondary = personas[1].get("name", "Secondary user") if len(personas) > 1 else "Secondary user"
-        revenue_streams = [s.get("stream", "") for s in biz.get("revenue_streams", [])]
-        return PROMPT_TEMPLATE.format(
-            startup_name=idea.get("startup_name", "Our Startup"),
-            core_features=", ".join(features) if features else "core CRUD operations",
-            primary_persona=primary,
-            secondary_persona=secondary,
-            business_model=", ".join(revenue_streams) if revenue_streams else "SaaS subscription",
-        )
-
-    def parse_output(self, raw: str) -> dict:
-        return self.extract_json(raw)
+def build_prompt(ctx: AgentInputs, external_research: str = "") -> str:
+    idea = ctx.startup_idea
+    product = ctx.product_design
+    biz = ctx.business_model
+    personas = ctx.customer_personas
+    features = [f.get("feature", "") for f in product.get("must_have_features", [])[:5]]
+    primary = personas[0].get("name", "Primary user") if personas else "Primary user"
+    secondary = personas[1].get("name", "Secondary user") if len(personas) > 1 else "Secondary user"
+    revenue_streams = [s.get("stream", "") for s in biz.get("revenue_streams", [])]
+    return PROMPT_TEMPLATE.format(
+        startup_name=idea.get("startup_name", "Our Startup"),
+        core_features=", ".join(features) if features else "core CRUD operations",
+        primary_persona=primary,
+        secondary_persona=secondary,
+        business_model=", ".join(revenue_streams) if revenue_streams else "SaaS subscription",
+    )

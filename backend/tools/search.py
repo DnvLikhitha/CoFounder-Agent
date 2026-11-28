@@ -1,61 +1,36 @@
-"""
-tools/search.py — SerpAPI web search for agents
-"""
-import httpx
-from loguru import logger
+"""Retrieve titles, snippets and URLs from SerpAPI."""
+import logging
 
+import httpx
+
+from backend.agents.types import Research, Source, is_web_url
 from backend.config import settings
 
+logger = logging.getLogger(__name__)
 
-async def search_web(query: str, num_results: int = 5, caller: str = "") -> str:
-    """
-    Run a web search via SerpAPI and return a summary string for prompt injection.
-    Returns empty string if key missing or request fails.
-    """
-    if not settings.serpapi_api_key:
-        logger.info(f"🔍 SerpAPI [{caller or '?'}]: SKIPPED (no SERPAPI_API_KEY)")
-        return ""
 
-    logger.debug("SerpAPI request started")
-    url = "https://serpapi.com/search"
-    params = {
-        "q": query,
-        "api_key": settings.serpapi_api_key,
-        "num": min(num_results, 10),
-        "engine": "google",
-    }
-
+async def search_web(query: str, num_results: int = 5) -> Research:
+    key = settings.serpapi_api_key.get_secret_value()
+    if not key:
+        return Research()
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.get(url, params=params)
-            resp.raise_for_status()
-            data = resp.json()
-    except Exception as e:
-        logger.warning(f"SerpAPI failed: {type(e).__name__}")
-        return ""
-
-    # Extract organic results and knowledge graph
-    lines = []
-    organic = data.get("organic_results", [])[:num_results]
-    for i, r in enumerate(organic, 1):
-        title = r.get("title", "")
-        snippet = r.get("snippet", "")
-        link = r.get("link", "")
-        if title or snippet:
-            lines.append(f"[{i}] {title}\n{snippet}\nSource: {link}")
-
-    kg = data.get("knowledge_graph", {})
-    if kg:
-        kg_title = kg.get("title", "")
-        kg_desc = kg.get("description", "")
-        kg_type = kg.get("type", "")
-        if kg_title or kg_desc:
-            lines.insert(0, f"[Knowledge] {kg_title} ({kg_type})\n{kg_desc}")
-
-    if not lines:
-        logger.info("🔍 SerpAPI: OK but no results extracted")
-        return ""
-    logger.info(f"🔍 SerpAPI [{caller or '?'}]: OK — {len(lines)} items for prompt")
-    return "--- Web Search Results ---\n" + "\n\n".join(lines) + "\n--- End Search ---"
-
-
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get("https://serpapi.com/search", params={
+                "q": query, "api_key": key, "num": min(num_results, 10), "engine": "google",
+            })
+            response.raise_for_status()
+            results = response.json().get("organic_results", [])
+        sources: list[Source] = []
+        for result in results[:num_results]:
+            url = result.get("link", "")
+            if isinstance(url, str) and len(url) <= 2048 and is_web_url(url):
+                source: Source = {"url": url, "title": str(result.get("title", ""))[:250],
+                                  "snippet": str(result.get("snippet", ""))[:700]}
+                if date := result.get("date"):
+                    source["date"] = str(date)[:100]
+                sources.append(source)
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
+        logger.warning("SerpAPI search unavailable (%s)", type(exc).__name__)
+        return Research()
+    text = "\n\n".join(f"{item['title']}\n{item['snippet']}\nSource: {item['url']}" for item in sources)
+    return Research(text, sources)

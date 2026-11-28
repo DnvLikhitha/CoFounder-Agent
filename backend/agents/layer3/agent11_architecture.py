@@ -2,7 +2,7 @@
 Layer 3: Agent 11 — Tech Architecture Designer
 Designs the full tech stack and system architecture.
 """
-from backend.agents.base import BaseAgent
+
 from backend.context import AgentInputs
 
 
@@ -66,22 +66,16 @@ Output EXACTLY this JSON:
 """
 
 
-class Agent11_TechArchitecture(BaseAgent):
-    name = "Agent11_TechArchitecture"
-
-    def build_prompt(self, ctx: AgentInputs, external_research: str = "") -> str:
-        idea = ctx.startup_idea
-        product = ctx.product_design
-        market = ctx.market_research
-        features = [f.get("feature", "") for f in product.get("must_have_features", [])[:4]]
-        som = market.get("som_usd_millions")
-        return PROMPT_TEMPLATE.format(
-            startup_name=idea.get("startup_name", "Our Startup"),
-            core_features=", ".join(features) if features else "core product features",
-            business_type=idea.get("business_type", "SaaS"),
-            scale_target=f"{int(som * 10):,} estimated" if som is not None else "unknown number of",
-            domain=ctx.domain or "Technology",
-        )
-
-    def parse_output(self, raw: str) -> dict:
-        return self.extract_json(raw)
+def build_prompt(ctx: AgentInputs, external_research: str = "") -> str:
+    idea = ctx.startup_idea
+    product = ctx.product_design
+    market = ctx.market_research
+    features = [f.get("feature", "") for f in product.get("must_have_features", [])[:4]]
+    som = market.get("som_usd_millions")
+    return PROMPT_TEMPLATE.format(
+        startup_name=idea.get("startup_name", "Our Startup"),
+        core_features=", ".join(features) if features else "core product features",
+        business_type=idea.get("business_type", "SaaS"),
+        scale_target=f"{int(som * 10):,} estimated" if som is not None else "unknown number of",
+        domain=ctx.domain or "Technology",
+    )

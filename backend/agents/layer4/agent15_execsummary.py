@@ -2,7 +2,7 @@
 Layer 4: Agent 15 — Executive Summary Writer
 Synthesizes everything into a 1-page investor memo.
 """
-from backend.agents.base import BaseAgent
+
 from backend.agents.investor_metrics import investor_metrics
 from backend.context import AgentInputs
 
@@ -51,37 +51,31 @@ Output EXACTLY this JSON (Don't mention any other things):
 """
 
 
-class Agent15_ExecutiveSummary(BaseAgent):
-    name = "Agent15_ExecutiveSummary"
+def build_prompt(ctx: AgentInputs, external_research: str = "") -> str:
+    idea = ctx.startup_idea
+    market = ctx.market_research
+    biz = ctx.business_model
+    pricing = ctx.pricing_strategy
+    fin = ctx.financial_projections
+    risk = ctx.risk_register
 
-    def build_prompt(self, ctx: AgentInputs, external_research: str = "") -> str:
-        idea = ctx.startup_idea
-        market = ctx.market_research
-        biz = ctx.business_model
-        pricing = ctx.pricing_strategy
-        fin = ctx.financial_projections
-        risk = ctx.risk_register
+    revenue_stream = biz.get("revenue_streams", [])
+    model = revenue_stream[0].get("model", "Unavailable") if revenue_stream else "Unavailable"
+    tiers = pricing.get("tiers", [])
+    pricing_summary = " / ".join(f"${t['price_monthly_usd']}/mo ({t['tier_name']})" for t in tiers[:3]
+                                 if t.get("tier_name") and t.get("price_monthly_usd") is not None)
 
-        revenue_stream = biz.get("revenue_streams", [])
-        model = revenue_stream[0].get("model", "Unavailable") if revenue_stream else "Unavailable"
-        tiers = pricing.get("tiers", [])
-        pricing_summary = " / ".join(f"${t['price_monthly_usd']}/mo ({t['tier_name']})" for t in tiers[:3]
-                                     if t.get("tier_name") and t.get("price_monthly_usd") is not None)
+    risks = risk.get("risks", [])
+    top_risk = risks[0].get("title", "Unavailable") if risks else "Unavailable"
 
-        risks = risk.get("risks", [])
-        top_risk = risks[0].get("title", "Unavailable") if risks else "Unavailable"
-
-        return PROMPT_TEMPLATE.format(
-            startup_name=idea.get("startup_name", "Our Startup"),
-            one_liner=idea.get("one_liner", ""),
-            problem_refined=ctx.problem_refined[:300],
-            value_prop=idea.get("value_proposition", "")[:200],
-            revenue_model=model,
-            differentiator=idea.get("key_differentiator", "")[:150],
-            pricing_summary=pricing_summary or "Unavailable",
-            top_risk=top_risk,
-            **investor_metrics(market, fin),
-        )
-
-    def parse_output(self, raw: str) -> dict:
-        return self.extract_json(raw)
+    return PROMPT_TEMPLATE.format(
+        startup_name=idea.get("startup_name", "Our Startup"),
+        one_liner=idea.get("one_liner", ""),
+        problem_refined=ctx.problem_refined[:300],
+        value_prop=idea.get("value_proposition", "")[:200],
+        revenue_model=model,
+        differentiator=idea.get("key_differentiator", "")[:150],
+        pricing_summary=pricing_summary or "Unavailable",
+        top_risk=top_risk,
+        **investor_metrics(market, fin),
+    )

@@ -2,7 +2,7 @@
 Layer 3: Agent 13 — Security & Compliance Advisor
 Identifies security requirements and compliance checklist.
 """
-from backend.agents.base import BaseAgent
+
 from backend.context import AgentInputs
 
 
@@ -69,21 +69,15 @@ Output EXACTLY this JSON:
 """
 
 
-class Agent13_Security(BaseAgent):
-    name = "Agent13_Security"
-
-    def build_prompt(self, ctx: AgentInputs, external_research: str = "") -> str:
-        idea = ctx.startup_idea
-        product = ctx.product_design
-        features = [f.get("feature", "") for f in product.get("must_have_features", [])[:4]]
-        return PROMPT_TEMPLATE.format(
-            startup_name=idea.get("startup_name", "Our Startup"),
-            business_type=idea.get("business_type", "SaaS"),
-            geography=ctx.geography or "Global",
-            handles_data="Yes — user accounts, generated outputs",
-            auth_method="Email + Password with JWT tokens",
-            features=", ".join(features) if features else "user auth, data storage, API access",
-        )
-
-    def parse_output(self, raw: str) -> dict:
-        return self.extract_json(raw)
+def build_prompt(ctx: AgentInputs, external_research: str = "") -> str:
+    idea = ctx.startup_idea
+    product = ctx.product_design
+    features = [f.get("feature", "") for f in product.get("must_have_features", [])[:4]]
+    return PROMPT_TEMPLATE.format(
+        startup_name=idea.get("startup_name", "Our Startup"),
+        business_type=idea.get("business_type", "SaaS"),
+        geography=ctx.geography or "Global",
+        handles_data="Yes — user accounts, generated outputs",
+        auth_method="Email + Password with JWT tokens",
+        features=", ".join(features) if features else "user auth, data storage, API access",
+    )
