@@ -59,6 +59,8 @@ LangGraph routes failed evaluations back to the affected agent with feedback. Th
 
 If an agent fails, check the FastAPI terminal. Each rejected attempt has a separate block with the agent name, run ID, failed check, retry decision, and one line per issue. Provider warnings include the agent, the generation or judging attempt, the model, and the HTTP status when available.
 
+If providers are temporarily unavailable, LangGraph retries the affected generation or judging call after 30 seconds, then 60 seconds. Generation keeps any correction feedback and judging uses the saved draft. A provider's retry or quota-reset time takes precedence. The saved deadline survives a restart when the run is explicitly resumed. A judge that rejects the draft on quality grounds still sends feedback to the generator.
+
 The shared HTTP client routes each agent by task. Problem Refiner and Idea Generator are standard tasks. Market Research, Pricing Strategy, Financial Projections, Technical Architecture, Database Schema, Security and Compliance, Pitch Deck, and Executive Summary are complex tasks. Each agent uses the same tier for generation and judging.
 
 | Tier | OpenRouter | Groq Free plan |
@@ -68,7 +70,7 @@ The shared HTTP client routes each agent by task. Problem Refiner and Idea Gener
 
 When Groq Free plan access is enabled, standard work prefers Groq and complex work prefers OpenRouter. Temporary failures and quota or availability errors can fall back to the other configured provider within the same tier. Retries are bounded and respect `Retry-After` when retrying the provider that returned it.
 
-For a standard task, OpenRouter can also try `particle-ai/particle-1:free` when the primary model is unavailable or its upstream provider is at capacity. OpenRouter applies account limits across free models. The client waits for a short minute reset when it fits the request deadline, and reports an exhausted daily quota promptly when Groq Free plan access is unavailable.
+For a standard task, OpenRouter can also try `particle-ai/particle-1:free` when the primary model is unavailable or its upstream provider is at capacity. OpenRouter applies account limits across free models. The running backend remembers an account reset and skips OpenRouter on new requests until that reset. When Groq can be retried sooner, the workflow uses the shorter Groq cooldown.
 
 Source records retain the actual URLs, available titles, snippets, and dates. Claim links must point to retrieved URLs. Estimates and assumptions remain visible where relevant. A valid source link or a passing judge decision alone cannot establish factual accuracy.
 

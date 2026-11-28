@@ -115,6 +115,34 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             await self.client.complete("Forecast", tier="complex")
         self.assertEqual(self.models, ["nvidia/nemotron-3.5-super-vl:free", "openai/gpt-oss-120b"])
 
+    async def test_openrouter_daily_limit_preserves_the_shorter_groq_retry(self):
+        daily = {"metadata": {"limit_source": "openrouter_free_tier_daily"}}
+        self.replies = [(429, {"Retry-After": "45"}, "rate_limit"),
+                        (429, {"Retry-After": "3600"}, daily), (200, {}, None)]
+        with patch("backend.llm.client.monotonic", return_value=1000), patch("backend.llm.client.uniform", return_value=0):
+            with self.assertRaises(ProviderError) as failure:
+                await self.client.complete("Idea draft")
+            self.assertEqual(failure.exception.retry_after_seconds, 45)
+            self.assertTrue(failure.exception.retryable)
+            await self.client.complete("Retry idea draft")
+        self.assertEqual(self.models, ["openai/gpt-oss-20b", "baidu/ernie-5.5-flash-preview:free", "openai/gpt-oss-20b"])
+
+    async def test_later_openrouter_only_calls_respect_the_known_daily_reset(self):
+        client = self.make_client()
+        daily = {"metadata": {"limit_source": "openrouter_free_tier_daily"}}
+        self.replies = [(429, {"Retry-After": "3600"}, daily), (200, {}, None)]
+        with patch("backend.llm.client.monotonic", return_value=1000) as clock:
+            with self.assertRaises(ProviderError):
+                await client.complete("Idea draft")
+            clock.return_value = 1030
+            with self.assertRaises(ProviderError) as failure:
+                await client.complete("Another draft", tier="complex")
+            self.assertEqual(failure.exception.retry_after_seconds, 3570)
+            self.assertEqual(len(self.requests), 1)
+            clock.return_value = 4600
+            await client.complete("Another draft", tier="complex")
+        self.assertEqual(len(self.requests), 2)
+
     async def test_transient_errors_use_three_attempts_and_bounded_backoff(self):
         self.replies = [(503, {}, "unavailable")] * 3
         with patch("backend.llm.client.asyncio.sleep") as wait, patch("backend.llm.client.uniform", side_effect=lambda a, b: b):
@@ -132,6 +160,22 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("secret", str(captured.output))
         self.assertNotIn("private prompt", str(captured.output))
 
+    async def test_groq_bad_request_logs_safe_details_without_provider_content(self):
+        self.replies = [(400, {}, {
+            "code": "json_validate_failed", "type": "invalid_request_error", "param": "response_format",
+            "message": "Failed to generate JSON. private model output", "failed_generation": "private draft",
+        })]
+        with self.assertLogs("backend.llm.client", level="WARNING") as logs, self.assertRaises(ProviderError):
+            await self.client.complete("private prompt", log_context="Competitor Analysis | judge 2.1")
+        output = "\n".join(logs.output)
+        self.assertIn("Competitor Analysis | judge 2.1", output)
+        self.assertIn("json_validate_failed", output)
+        self.assertIn("invalid_request_error", output)
+        self.assertIn("response_format", output)
+        self.assertIn("could not generate a valid JSON response", output)
+        self.assertNotIn("private", output)
+        self.assertEqual(len(self.requests), 1)
+
     async def test_inactive_transport_times_out(self):
         self.replies = ["hang"] * 3
         with patch("backend.llm.client.ATTEMPT_TIMEOUT", 0.3), patch("backend.llm.client.uniform", return_value=0):
@@ -141,8 +185,10 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_retry_after_beyond_deadline_stops_dispatch(self):
         self.replies = [(429, {"Retry-After": "120"}, "rate_limit")]
-        with self.assertRaises(ProviderError):
+        with self.assertRaises(ProviderError) as caught:
             await self.make_client().complete("private prompt")
         self.assertEqual(len(self.requests), 1)
+        self.assertTrue(caught.exception.retryable)
+        self.assertEqual(caught.exception.retry_after_seconds, 120)
         timestamp = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=5))
         self.assertGreater(retry_after({"Retry-After": timestamp}), 0)

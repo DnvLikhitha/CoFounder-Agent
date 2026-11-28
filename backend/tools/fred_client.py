@@ -35,8 +35,10 @@ async def fetch_fred_data(series_ids: list[str] | None = None) -> Research:
                         return {"url": f"https://fred.stlouisfed.org/series/{series_id}",
                                 "title": FRED_SERIES.get(series_id, series_id),
                                 "snippet": str(observation["value"]), "date": observation["date"]}
+            except httpx.HTTPStatusError as exc:
+                logger.warning("FRED observation unavailable (series=%s, HTTP %d)", series_id, exc.response.status_code)
             except (httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError) as exc:
-                logger.warning("FRED observation unavailable (%s)", type(exc).__name__)
+                logger.warning("FRED observation unavailable (series=%s, %s)", series_id, type(exc).__name__)
             return None
 
         results = await asyncio.gather(*(fetch(series_id) for series_id in ids[:5]))

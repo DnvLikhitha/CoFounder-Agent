@@ -1,16 +1,32 @@
 """Verify source metadata comes from the research API responses."""
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 from pydantic import SecretStr
 
+from backend.agents.layer1 import agent2_market, agent3_competitors
+from backend.agents.types import Research
 from backend.config import settings
+from backend.context import AgentInputs
 from backend.tools.fred_client import fetch_fred_data
 from backend.tools.search import search_web
 
 
 class ResearchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_market_and_competitor_searches_use_the_concept_and_geography(self):
+        context = AgentInputs(startup_idea={"startup_name": "Example Brand", "one_liner": "Internship matching for students"},
+                              domain="Education", geography="India")
+        with patch.object(agent2_market, "search_web", AsyncMock(return_value=Research())) as market, \
+             patch.object(agent2_market, "fetch_fred_data", AsyncMock(return_value=Research())), \
+             patch.object(agent3_competitors, "search_web", AsyncMock(return_value=Research())) as rivals:
+            await agent2_market.fetch_research(context)
+            await agent3_competitors.fetch_research(context)
+        market.assert_awaited_once_with("Internship matching for students India market size demand survey latest report",
+                                        num_results=5)
+        rivals.assert_awaited_once_with("Internship matching for students India existing platforms alternatives pricing",
+                                        num_results=8)
+
     async def test_serpapi_keeps_retrieved_metadata_and_discards_invalid_links(self):
         def respond(request):
             self.assertEqual(request.url.host, "serpapi.com")

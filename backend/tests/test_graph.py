@@ -1,12 +1,16 @@
 """Regression coverage for the native graph and conditional routing."""
+import asyncio
 from contextlib import ExitStack
+import json
 import unittest
+from unittest.mock import patch
 
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from backend.graph.agents import AGENTS
 from backend.graph.workflow import build_graph
+from backend.llm.client import ProviderError
 from backend.tests.provider_fixture import FixtureProvider, mock_research
 
 CONFIG = {"configurable": {"thread_id": "unit-workflow"}}
@@ -18,6 +22,103 @@ class GraphTests(unittest.IsolatedAsyncioTestCase):
         stack = self.enterContext(ExitStack())
         for mock in mock_research():
             stack.enter_context(mock)
+
+    async def test_judge_provider_retries_reuse_the_draft_after_30_and_60_seconds(self):
+        drafts = []
+
+        class BusyJudge(FixtureProvider):
+            async def complete(self, prompt, **options):
+                if options.get("response_schema") and json.loads(prompt)["agent"] == "problem_refined":
+                    drafts.append(prompt)
+                    if len(drafts) < 3:
+                        raise ProviderError("Upstream capacity reached.", retryable=True)
+                return await super().complete(prompt, **options)
+
+        provider = BusyJudge(fail_agent="startup_idea")
+        graph = build_graph(provider, InMemorySaver(), evaluation_retries=0)
+        with patch("backend.graph.workflow.time", return_value=1000), patch("backend.graph.workflow.sleep") as wait:
+            final = await graph.ainvoke({"founder": FOUNDER}, CONFIG)
+        self.assertEqual([call.args[0] for call in wait.await_args_list], [30, 60])
+        self.assertEqual(len(drafts), 3)
+        self.assertEqual(len(set(drafts)), 1)
+        self.assertEqual(provider.calls["problem_refined"], 1)
+        self.assertEqual(final["outcomes"]["problem_refined"]["status"], "succeeded")
+
+    async def test_competitor_schema_retry_survives_temporary_generation_failure(self):
+        prompts = []
+
+        class BusyCompetitor(FixtureProvider):
+            async def complete(self, prompt, **options):
+                if prompt.startswith("Agent: Competitor Analysis\n"):
+                    prompts.append(prompt)
+                    if len(prompts) == 1:
+                        return json.dumps({"competitors": [{"name": "Example", "strengths": "Unsupported",
+                                                           "weaknesses": []}], "market_gaps": ["Example gap"]})
+                    if len(prompts) in (2, 3):
+                        raise ProviderError("Upstream capacity reached.", retryable=True)
+                return await super().complete(prompt, **options)
+
+        provider = BusyCompetitor()
+        graph = build_graph(provider, InMemorySaver(), evaluation_retries=1)
+        with patch("backend.graph.workflow.time", return_value=1000), patch("backend.graph.workflow.sleep") as wait:
+            await graph.ainvoke({"founder": FOUNDER}, CONFIG)
+        self.assertEqual([call.args[0] for call in wait.await_args_list], [30, 60])
+        self.assertEqual(len(prompts), 4)
+        self.assertIn("must each be a JSON array of strings", prompts[0])
+        self.assertIn("competitors.0.strengths: Input should be a valid list", prompts[1])
+        self.assertEqual(prompts[1:], [prompts[1]] * 3)
+        saved = await graph.aget_state(CONFIG)
+        self.assertEqual(saved.values["outcomes"]["competitor_analysis"]["status"], "succeeded")
+
+    async def test_judge_respects_provider_reset_and_stops_after_two_cooldowns(self):
+        class UnavailableJudge(FixtureProvider):
+            async def complete(self, prompt, **options):
+                if options.get("response_schema"):
+                    self.judged["problem_refined"] += 1
+                    raise ProviderError("Free quota is exhausted.", retryable=True, retry_after_seconds=120)
+                return await super().complete(prompt, **options)
+
+        provider = UnavailableJudge()
+        graph = build_graph(provider, InMemorySaver())
+        with patch("backend.graph.workflow.time", return_value=1000), patch("backend.graph.workflow.sleep") as wait:
+            final = await graph.ainvoke({"founder": FOUNDER}, CONFIG)
+        self.assertEqual([call.args[0] for call in wait.await_args_list], [120, 120])
+        self.assertEqual(provider.judged["problem_refined"], 3)
+        self.assertEqual(provider.calls["problem_refined"], 1)
+        outcome = final["outcomes"]["problem_refined"]
+        self.assertEqual(outcome["status"], "failed")
+        self.assertEqual(outcome["warnings"], ["Free quota is exhausted."])
+
+    async def test_resume_preserves_saved_draft_and_remaining_judge_cooldown(self):
+        class BusyOnce(FixtureProvider):
+            busy = True
+
+            async def complete(self, prompt, **options):
+                if options.get("response_schema") and self.busy:
+                    self.busy = False
+                    raise ProviderError("Temporarily unavailable.", retryable=True)
+                return await super().complete(prompt, **options)
+
+        provider = BusyOnce(fail_agent="startup_idea")
+        graph = build_graph(provider, InMemorySaver(), evaluation_retries=0)
+        sleeping = asyncio.Event()
+
+        async def pause(_):
+            sleeping.set()
+            await asyncio.Future()
+
+        with patch("backend.graph.workflow.time", return_value=1000), \
+             patch("backend.graph.workflow.sleep", side_effect=pause):
+            task = asyncio.create_task(graph.ainvoke({"founder": FOUNDER}, CONFIG, durability="sync"))
+            await asyncio.wait_for(sleeping.wait(), timeout=5)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        with patch("backend.graph.workflow.time", return_value=1010), patch("backend.graph.workflow.sleep") as wait:
+            final = await graph.ainvoke(None, CONFIG, durability="sync")
+        wait.assert_awaited_once_with(20)
+        self.assertEqual(provider.calls["problem_refined"], 1)
+        self.assertEqual(final["outcomes"]["problem_refined"]["status"], "succeeded")
 
     async def test_all_agents_parallel_retry_and_pricing_revision(self):
         research_pair = {"market_research", "competitor_analysis"}

@@ -18,6 +18,9 @@ class JudgeRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("only for the current agent's scope", prompts["startup_idea"])
         self.assertIn("Treat proposed advantages as hypotheses", prompts["startup_idea"])
         self.assertIn("approved pricing", prompts["financial_projections"])
+        self.assertIn("empty competitor list with an explicit evidence limitation satisfies completeness",
+                      prompts["competitor_analysis"])
+        self.assertIn("uncertainty about segment pain, regulation", prompts["market_research"])
 
     async def test_only_problem_refiner_uses_pre_research_rubric(self):
         llm = AsyncMock()
@@ -30,6 +33,8 @@ class JudgeRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Reject invented study findings, figures, or citations", refiner)
         self.assertNotIn("pre-research problem framing", market)
         self.assertIn("factual claims are supported by supplied evidence", market)
+        self.assertIn("null TAM, SAM, SOM, CAGR, and segment-size figures satisfy completeness", market)
+        self.assertIn("Reject unsupported factual assertions", market)
         schema = llm.complete.await_args.kwargs["response_schema"]
         self.assertEqual(schema["properties"]["relevance"]["maximum"], 2)
         self.assertEqual(schema["properties"]["issues"]["maxItems"], 8)

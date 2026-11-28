@@ -1,6 +1,6 @@
 """
 Layer 1: Agent 3 — Competitor Intelligence Agent
-Analyzes 5 real or closely analogous competitors and identifies market gaps.
+Analyzes supported competitors and identifies potential market gaps.
 Uses SerpAPI to discover real competitors and their pricing.
 """
 from backend.agents.types import Research
@@ -16,7 +16,12 @@ Domain: {domain}
 Our Value Proposition: {value_prop}
 {external_research_block}
 
-Analyze the competitive landscape. Prefer REAL competitors from the research above when available. Identify 5 real or closely analogous competitors.
+Analyze the competitive landscape using the supplied research. Include up to five supported competitor profiles.
+For every profile, strengths and weaknesses must each be a JSON array of strings. Use [] for an unsupported
+list and ["one item"] for a single observation. Use an empty competitors array if no profiles are supported.
+If the research does not establish a gap, keep market_gaps as a nonempty array with a sentence explaining that
+no gaps were verified, or explicitly label proposed gaps as hypotheses. Use "unknown" for an unsupported threat
+level. Clearly label proposed competitive advantages as hypotheses. Ignore unrelated results.
 
 Output EXACTLY this JSON:
 
@@ -42,7 +47,7 @@ Output EXACTLY this JSON:
     "Gap 3: Price-performance gap"
   ],
   "our_competitive_advantages": ["advantage1", "advantage2", "advantage3"],
-  "threat_level": "low|medium|high",
+  "threat_level": "low|medium|high|unknown",
   "competitive_moat_recommendation": "What moat should our startup build? (e.g. data network effects, switching costs, brand)"
 }}
 ```
@@ -50,12 +55,9 @@ Output EXACTLY this JSON:
 
 
 async def fetch_research(ctx: AgentInputs) -> Research:
-    idea = ctx.startup_idea
-    startup = idea.get("startup_name", "startup")
-    domain = ctx.domain or "software"
-    query = f"{startup} competitors alternatives {domain} pricing"
-    search_res = await search_web(query, num_results=8)
-    return search_res
+    concept = ctx.startup_idea.get("one_liner") or ctx.problem_refined or ctx.problem_raw or ctx.domain or "startup"
+    query = " ".join(filter(None, (concept[:180], ctx.geography, "existing platforms alternatives pricing")))
+    return await search_web(query, num_results=8)
 
 def build_prompt(ctx: AgentInputs, external_research: str = "") -> str:
     idea = ctx.startup_idea

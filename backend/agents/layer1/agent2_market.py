@@ -45,20 +45,25 @@ Output EXACTLY this JSON:
     {{"segment": "Segment name", "size_percent": 35, "pain_level": "medium"}}
   ],
   "key_market_drivers": ["driver1", "driver2", "driver3"],
-  "regulatory_environment": "Brief description of relevant regulations",
-  "market_timing": "Why NOW is the right time to enter this market",
+  "regulatory_environment": "Cited observations on relevant regulations, or unknown pending verification",
+  "market_timing": "Explain what the evidence suggests about launch timing, or state that it is uncertain",
   "data_sources_referenced": []
 }}
 ```
 
-Label market sizes as estimates and describe the basis in market_timing.
-List only sources available in the input. Use null for values that cannot be estimated responsibly.
+Label market sizes as estimates and describe the basis in market_timing. Keep market_timing a nonempty string
+even when evidence is limited. Use null for unsupported numeric estimates such as TAM, SAM, SOM, CAGR, and
+segment sizes. Clearly distinguish supported observations from hypotheses. If the sources do not establish any
+market trends, use a nonempty market_trends array with a sentence explaining that the trends are unverified.
+List only sources available in the input. Treat FRED observations as macroeconomic context.
+Set each segment's pain_level to "unknown" unless supplied evidence supports the assessment. Report the
+regulatory environment as unknown pending verification when the supplied evidence does not establish it.
 """
 
 
 async def fetch_research(ctx: AgentInputs) -> Research:
-    domain = ctx.domain or "market"
-    search_q = f"{domain} market size TAM SAM latest report"
+    concept = ctx.startup_idea.get("one_liner") or ctx.problem_refined or ctx.problem_raw or ctx.domain or "market"
+    search_q = " ".join(filter(None, (concept[:180], ctx.geography, "market size demand survey latest report")))
     search_res, fred_res = await asyncio.gather(search_web(search_q, num_results=5), fetch_fred_data())
     return Research("\n\n".join(part for part in (search_res.text, fred_res.text) if part),
                     search_res.sources + fred_res.sources)

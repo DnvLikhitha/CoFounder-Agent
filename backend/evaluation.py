@@ -204,7 +204,8 @@ JUDGE_INTRO = (
 JUDGE_FORMAT = (
     "Return a single JSON object with boolean passed, integer relevance, completeness, consistency and grounding "
     "(exactly 0 failed, 1 adequate, or 2 strong), issues (up to 8 distinct blocking problems as strings), and "
-    "feedback (an actionable string up to 1800 characters). On success use an empty issues array and empty feedback."
+    "feedback (an actionable string up to 1800 characters). Set passed to true only when every score is at least 1 "
+    "and there are no blocking issues. On success use an empty issues array and empty feedback."
 )
 JUDGE_RULES = (
     "Score relevance and completeness only for the current agent's scope below. Work owned by other agents, "
@@ -219,8 +220,16 @@ JUDGE_SCOPES = {
                     "business type, and proposed differentiation. Treat proposed advantages as hypotheses. "
                     "Reject invented traction, existing datasets, or measured superiority. Pricing, market sizing, "
                     "financial projections, and technical architecture are outside this agent's scope.",
-    "market_research": "Review market estimates, trends, and segments against the evidence. Accept explicitly unknown figures.",
-    "competitor_analysis": "Review competitor profiles and their claims against retrieved evidence, and assess the proposed gaps.",
+    "market_research": "Review market estimates, trends, and segments against the supplied evidence. "
+                       "When evidence is insufficient, null TAM, SAM, SOM, CAGR, and segment-size figures satisfy "
+                       "completeness. Treat explicit uncertainty about segment pain, regulation, trends, or launch timing "
+                       "as a valid finding. "
+                       "Reject unsupported factual assertions. In feedback, ask the agent to cite retrieved evidence, "
+                       "label inferences as hypotheses, or leave unsupported figures unknown.",
+    "competitor_analysis": "Review competitor profiles and gaps against relevant retrieved evidence. If no profiles "
+                           "can be verified, an empty competitor list with an explicit evidence limitation satisfies completeness. "
+                           "Treat clearly labeled proposed gaps and advantages as hypotheses and accept unknown threat levels. "
+                           "Reject unsupported factual assertions, including claims inferred from unrelated sources.",
     "customer_personas": "Review target personas and pain points for alignment with the problem and market. Treat them as hypotheses.",
     "product_design": "Review proposed must-have features and user flows against accepted personas and the problem.",
     "mvp_roadmap": "Review the proposed delivery sequence, milestones, and scope against the product design.",

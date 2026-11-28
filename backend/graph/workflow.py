@@ -1,7 +1,9 @@
 """A dependency graph of 16 agents, each with local validation and retries."""
+from asyncio import sleep
 from datetime import datetime, timezone
 import json
 import logging
+from time import time
 from typing import Annotated, Literal, TypedDict
 
 from langgraph.config import get_config, get_stream_writer
@@ -19,6 +21,7 @@ from backend.llm.client import ProviderError
 
 LOGGER = logging.getLogger(__name__)
 PRICING = "pricing_strategy"
+PROVIDER_COOLDOWNS = (30, 60)
 
 
 class Outcome(TypedDict, total=False):
@@ -62,6 +65,10 @@ class AgentState(AgentInput, total=False):
     founder_feedback: str
     provider_failed: bool
     provider_issue: str
+    generation_cooldowns: int
+    generation_retry_at: float | None
+    judge_cooldowns: int
+    judge_retry_at: float | None
     previous_pricing: JsonValue
 
 
@@ -95,6 +102,15 @@ FORECAST_GUIDANCE = (
 def agent_graph(agent_id, spec, llm, retries):
     def run_id():
         return get_config().get("configurable", {}).get("thread_id", "unknown")
+
+    def provider_cooldown(exc, used):
+        if exc.retryable and used < len(PROVIDER_COOLDOWNS):
+            return exc.retry_after_seconds or PROVIDER_COOLDOWNS[used]
+        return None
+
+    def log_cooldown(stage, used, delay, issue):
+        LOGGER.warning("\n%s | %s cooldown %d/%d | retrying in %.0f seconds\n  Run %s\n  - %s",
+                       spec.label, stage, used + 1, len(PROVIDER_COOLDOWNS), delay, run_id(), issue)
 
     async def prepare(state: AgentState):
         outcomes = state.get("outcomes", {})
@@ -157,8 +173,14 @@ def agent_graph(agent_id, spec, llm, retries):
             candidate = await llm.complete(prompt, max_tokens=max_tokens, tier=model_tier(agent_id),
                                            log_context=f"{spec.label} | {run_id()} | generation {attempt}")
         except ProviderError as exc:
+            cooldowns = state.get("generation_cooldowns", 0)
+            delay = provider_cooldown(exc, cooldowns)
+            if delay is not None:
+                log_cooldown("generation", cooldowns, delay, str(exc))
+                return {"generation_cooldowns": cooldowns + 1, "generation_retry_at": time() + delay}
             return {"provider_failed": True, "provider_issue": str(exc), "candidate": "", "attempt": attempt}
-        return {"provider_failed": False, "candidate": candidate, "attempt": attempt}
+        return {"provider_failed": False, "candidate": candidate, "attempt": attempt,
+                "judge_cooldowns": 0, "judge_retry_at": None}
 
     async def evaluate(state: AgentState):
         history = state.get("evaluated", {}).get("evaluations", [])
@@ -185,11 +207,21 @@ def agent_graph(agent_id, spec, llm, retries):
         review_context = None
         if state.get("founder_feedback"):
             review_context = {"request": state["founder_feedback"], "previous_draft": state["previous_pricing"]}
+        cooldowns = state.get("judge_cooldowns", 0)
         try:
             judgment = await judge(llm, agent_id, state["founder"], state["upstream"], content, sources, citations,
-                                   review_context, log_context=f"{spec.label} | {run_id()} | judge {state['attempt']}")
+                                   review_context,
+                                   log_context=f"{spec.label} | {run_id()} | judge {state['attempt']}.{cooldowns + 1}")
         except ProviderError as exc:
-            return rejected(state, "judge_provider", [str(exc) or "The AI judge was unavailable."], history, retry=False)
+            issue = str(exc) or "The AI judge was unavailable."
+            delay = provider_cooldown(exc, cooldowns)
+            if delay is not None:
+                log_cooldown("judge", cooldowns, delay, issue)
+                return {"judge_cooldowns": cooldowns + 1, "judge_retry_at": time() + delay,
+                        "evaluated": {"status": "failed", "evaluations": [*history, {
+                            "stage": "judge_provider", "attempt": state["attempt"], "issues": [issue],
+                        }]}}
+            return rejected(state, "judge_provider", [issue], history, retry=False)
         except ValidationError as exc:
             return reject_judge_response(state, history, validation_issues(exc))
         except json.JSONDecodeError as exc:
@@ -229,9 +261,20 @@ def agent_graph(agent_id, spec, llm, retries):
                 "evaluated": {"status": "failed", "warnings": [warning], "evaluations": [*history, evaluation]}}
 
     def route_evaluation(state: AgentState):
+        if state.get("judge_retry_at") is not None:
+            return "judge_cooldown"
         if state["evaluated"]["status"] == "succeeded":
             return "review" if agent_id == PRICING else "publish"
         return "generate" if state["feedback"] else "publish"
+
+    def cooldown_node(deadline_key):
+        async def wait(state: AgentState):
+            get_stream_writer()({"type": "agent_retrying", "agent": agent_id})
+            remaining = state[deadline_key] - time()
+            if remaining > 0:
+                await sleep(remaining)
+            return {deadline_key: None}
+        return wait
 
     def review_pricing(state: AgentState):
         outcome = state["evaluated"]
@@ -239,7 +282,7 @@ def agent_graph(agent_id, spec, llm, retries):
         if decision["decision"] == "approve":
             return {"founder_feedback": ""}
         return {"founder_feedback": decision["feedback"], "previous_pricing": outcome["content"],
-                "feedback": "", "attempt": 0}
+                "feedback": "", "attempt": 0, "generation_cooldowns": 0}
 
     def publish(state: AgentState):
         outcome = state["evaluated"]
@@ -249,12 +292,18 @@ def agent_graph(agent_id, spec, llm, retries):
     graph.add_node("prepare", prepare)
     graph.add_node("generate", generate)
     graph.add_node("evaluate", evaluate)
+    graph.add_node("generation_cooldown", cooldown_node("generation_retry_at"))
+    graph.add_node("judge_cooldown", cooldown_node("judge_retry_at"))
     graph.add_node("publish", publish)
     graph.add_edge(START, "prepare")
     graph.add_conditional_edges("prepare", lambda state: "publish" if "evaluated" in state else "generate",
                                 ["publish", "generate"])
-    graph.add_edge("generate", "evaluate")
-    routes = ["generate", "publish"]
+    graph.add_conditional_edges("generate", lambda state: "generation_cooldown"
+                                if state.get("generation_retry_at") is not None else "evaluate",
+                                ["generation_cooldown", "evaluate"])
+    graph.add_edge("generation_cooldown", "generate")
+    graph.add_edge("judge_cooldown", "evaluate")
+    routes = ["generate", "publish", "judge_cooldown"]
     if agent_id == PRICING:
         graph.add_node("review", review_pricing)
         graph.add_conditional_edges("review", lambda state: "generate" if state["founder_feedback"] else "publish",
