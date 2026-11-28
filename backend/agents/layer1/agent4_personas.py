@@ -2,7 +2,7 @@
 Layer 1: Agent 4 — Customer Persona Builder
 Creates 2 detailed Ideal Customer Profile (ICP) personas.
 """
-from backend.agents.base import BaseAgent
+
 from backend.context import AgentInputs
 
 
@@ -71,19 +71,13 @@ Output EXACTLY this JSON:
 """
 
 
-class Agent4_Personas(BaseAgent):
-    name = "Agent4_Personas"
-
-    def build_prompt(self, ctx: AgentInputs, external_research: str = "") -> str:
-        idea = ctx.startup_idea
-        market = ctx.market_research
-        segments = [s.get("segment", "") for s in market.get("target_segments", [])]
-        return PROMPT_TEMPLATE.format(
-            startup_name=idea.get("startup_name", "Our Startup"),
-            problem_refined=ctx.problem_refined,
-            target_customer=idea.get("target_customer", ""),
-            segments=", ".join(segments) if segments else "general market",
-        )
-
-    def parse_output(self, raw: str) -> dict:
-        return self.extract_json(raw)
+def build_prompt(ctx: AgentInputs, external_research: str = "") -> str:
+    idea = ctx.startup_idea
+    market = ctx.market_research
+    segments = [s.get("segment", "") for s in market.get("target_segments", [])]
+    return PROMPT_TEMPLATE.format(
+        startup_name=idea.get("startup_name", "Our Startup"),
+        problem_refined=ctx.problem_refined,
+        target_customer=idea.get("target_customer", ""),
+        segments=", ".join(segments) if segments else "general market",
+    )

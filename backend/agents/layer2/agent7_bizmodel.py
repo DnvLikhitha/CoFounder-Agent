@@ -2,7 +2,7 @@
 Layer 2: Agent 7 — Business Model Strategist (parallel-eligible)
 Designs monetization model and go-to-market strategy.
 """
-from backend.agents.base import BaseAgent
+
 from backend.context import AgentInputs
 
 
@@ -50,23 +50,17 @@ Output EXACTLY this JSON:
 """
 
 
-class Agent7_BusinessModel(BaseAgent):
-    name = "Agent7_BusinessModel"
-
-    def build_prompt(self, ctx: AgentInputs, external_research: str = "") -> str:
-        idea = ctx.startup_idea
-        market = ctx.market_research
-        comp = ctx.competitor_analysis
-        competitors = [c.get("name", "") for c in comp.get("competitors", [])[:3]]
-        segments = [s.get("segment", "") for s in market.get("target_segments", [])]
-        return PROMPT_TEMPLATE.format(
-            startup_name=idea.get("startup_name", "Our Startup"),
-            value_prop=idea.get("value_proposition", ""),
-            target_customer=idea.get("target_customer", ""),
-            business_type=idea.get("business_type", "B2B SaaS"),
-            competitors=", ".join(competitors) if competitors else "existing alternatives",
-            segments=", ".join(segments) if segments else "general market",
-        )
-
-    def parse_output(self, raw: str) -> dict:
-        return self.extract_json(raw)
+def build_prompt(ctx: AgentInputs, external_research: str = "") -> str:
+    idea = ctx.startup_idea
+    market = ctx.market_research
+    comp = ctx.competitor_analysis
+    competitors = [c.get("name", "") for c in comp.get("competitors", [])[:3]]
+    segments = [s.get("segment", "") for s in market.get("target_segments", [])]
+    return PROMPT_TEMPLATE.format(
+        startup_name=idea.get("startup_name", "Our Startup"),
+        value_prop=idea.get("value_proposition", ""),
+        target_customer=idea.get("target_customer", ""),
+        business_type=idea.get("business_type", "B2B SaaS"),
+        competitors=", ".join(competitors) if competitors else "existing alternatives",
+        segments=", ".join(segments) if segments else "general market",
+    )

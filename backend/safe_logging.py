@@ -4,23 +4,12 @@ from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse
 
 
-class DropRecords(logging.Filter):
-    def filter(self, record):
-        return False
-
-
-DROP_RECORDS = DropRecords()
-
-
 def configure_safe_logging():
-    for name in ("uvicorn.access", "httpx", "httpcore", "groq"):
+    for name in ("uvicorn.access", "httpx", "httpcore"):
         logger = logging.getLogger(name)
         logger.handlers.clear()
         logger.addHandler(logging.NullHandler())
         logger.propagate = False
-    # Groq installs its own handler when GROQ_LOG is set. Filter SDK records even then.
-    for name in ("groq._base_client", "groq._client"):
-        logging.getLogger(name).addFilter(DROP_RECORDS)
 
 
 class ClientDisconnected(Exception):

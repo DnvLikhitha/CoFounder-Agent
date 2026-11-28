@@ -2,7 +2,7 @@
 Layer 2: Agent 8 — Pricing Strategist (parallel-eligible)
 Recommends specific pricing with psychological pricing rationale.
 """
-from backend.agents.base import BaseAgent
+
 from backend.context import AgentInputs
 
 
@@ -66,28 +66,22 @@ Output EXACTLY this JSON:
 """
 
 
-class Agent8_Pricing(BaseAgent):
-    name = "Agent8_Pricing"
-
-    def build_prompt(self, ctx: AgentInputs, external_research: str = "") -> str:
-        idea = ctx.startup_idea
-        comp = ctx.competitor_analysis
-        biz = ctx.business_model
-        personas = ctx.customer_personas
-        primary = personas[0].get("name", "Primary user") if personas else "Primary user"
-        secondary = personas[1].get("name", "Secondary user") if len(personas) > 1 else "Secondary user"
-        competitor_prices = [
-            f"{c.get('name', '?')}: ${c.get('starting_price_monthly', '?')}/mo"
-            for c in comp.get("competitors", [])[:3]
-        ]
-        return PROMPT_TEMPLATE.format(
-            startup_name=idea.get("startup_name", "Our Startup"),
-            business_type=idea.get("business_type", "SaaS"),
-            primary_persona=primary,
-            secondary_persona=secondary,
-            competitor_pricing=", ".join(competitor_prices) if competitor_prices else "not known",
-            value_delivered=biz.get("value_delivered_to_customer", "significant time and cost savings"),
-        )
-
-    def parse_output(self, raw: str) -> dict:
-        return self.extract_json(raw)
+def build_prompt(ctx: AgentInputs, external_research: str = "") -> str:
+    idea = ctx.startup_idea
+    comp = ctx.competitor_analysis
+    biz = ctx.business_model
+    personas = ctx.customer_personas
+    primary = personas[0].get("name", "Primary user") if personas else "Primary user"
+    secondary = personas[1].get("name", "Secondary user") if len(personas) > 1 else "Secondary user"
+    competitor_prices = [
+        f"{c.get('name', '?')}: ${c.get('starting_price_monthly', '?')}/mo"
+        for c in comp.get("competitors", [])[:3]
+    ]
+    return PROMPT_TEMPLATE.format(
+        startup_name=idea.get("startup_name", "Our Startup"),
+        business_type=idea.get("business_type", "SaaS"),
+        primary_persona=primary,
+        secondary_persona=secondary,
+        competitor_pricing=", ".join(competitor_prices) if competitor_prices else "not known",
+        value_delivered=biz.get("value_delivered_to_customer", "significant time and cost savings"),
+    )

@@ -2,7 +2,7 @@
 Layer 2: Agent 6 — MVP Roadmap Planner (parallel-eligible)
 Breaks MVP into 3 sprints with tasks, owners, and dependencies.
 """
-from backend.agents.base import BaseAgent
+
 from backend.context import AgentInputs
 
 
@@ -66,18 +66,12 @@ Output EXACTLY this JSON:
 """
 
 
-class Agent6_MVPRoadmap(BaseAgent):
-    name = "Agent6_MVPRoadmap"
-
-    def build_prompt(self, ctx: AgentInputs, external_research: str = "") -> str:
-        idea = ctx.startup_idea
-        product = ctx.product_design
-        must_haves = [f.get("feature", "") for f in product.get("must_have_features", [])[:5]]
-        return PROMPT_TEMPLATE.format(
-            startup_name=idea.get("startup_name", "Our Startup"),
-            must_have_features=", ".join(must_haves) if must_haves else "Core product features",
-            business_type=idea.get("business_type", "B2B SaaS"),
-        )
-
-    def parse_output(self, raw: str) -> dict:
-        return self.extract_json(raw)
+def build_prompt(ctx: AgentInputs, external_research: str = "") -> str:
+    idea = ctx.startup_idea
+    product = ctx.product_design
+    must_haves = [f.get("feature", "") for f in product.get("must_have_features", [])[:5]]
+    return PROMPT_TEMPLATE.format(
+        startup_name=idea.get("startup_name", "Our Startup"),
+        must_have_features=", ".join(must_haves) if must_haves else "Core product features",
+        business_type=idea.get("business_type", "B2B SaaS"),
+    )

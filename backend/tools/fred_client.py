@@ -1,12 +1,14 @@
-"""
-tools/fred_client.py — FRED (Federal Reserve Economic Data) API for macroeconomic data
-"""
-import httpx
-from loguru import logger
+"""Retrieve recent macroeconomic observations from FRED."""
+import asyncio
+import logging
 
+import httpx
+
+from backend.agents.types import Research, Source
 from backend.config import settings
 
-# Useful FRED series for startup financial models
+logger = logging.getLogger(__name__)
+
 FRED_SERIES = {
     "FEDFUNDS": "Federal Funds Rate (%)",
     "CPIAUCSL": "Consumer Price Index (inflation proxy)",
@@ -16,49 +18,31 @@ FRED_SERIES = {
 }
 
 
-async def fetch_fred_data(series_ids: list[str] | None = None, caller: str = "") -> str:
-    """
-    Fetch latest observations from FRED for key economic indicators.
-    Returns a summary string for prompt injection.
-    """
-    if not settings.fred_api_key:
-        logger.info(f"📊 FRED [{caller or '?'}]: SKIPPED (no FRED_API_KEY)")
-        return ""
-
+async def fetch_fred_data(series_ids: list[str] | None = None) -> Research:
+    key = settings.fred_api_key.get_secret_value()
+    if not key:
+        return Research()
     ids = series_ids or ["FEDFUNDS", "DFF", "UNRATE"]
-    logger.debug("FRED request started")
-    url = "https://api.stlouisfed.org/fred/series/observations"
+    async with httpx.AsyncClient(timeout=10) as client:
+        async def fetch(series_id: str) -> Source | None:
+            try:
+                response = await client.get("https://api.stlouisfed.org/fred/series/observations", params={
+                    "series_id": series_id, "api_key": key, "file_type": "json", "sort_order": "desc", "limit": 3,
+                })
+                response.raise_for_status()
+                for observation in response.json().get("observations", []):
+                    if observation.get("value") not in (None, ".", ""):
+                        return {"url": f"https://fred.stlouisfed.org/series/{series_id}",
+                                "title": FRED_SERIES.get(series_id, series_id),
+                                "snippet": str(observation["value"]), "date": observation["date"]}
+            except httpx.HTTPStatusError as exc:
+                logger.warning("FRED observation unavailable (series=%s, HTTP %d)", series_id, exc.response.status_code)
+            except (httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError) as exc:
+                logger.warning("FRED observation unavailable (series=%s, %s)", series_id, type(exc).__name__)
+            return None
 
-    lines = []
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            for sid in ids[:5]:  # Limit to 5 series to save quota
-                params = {
-                    "series_id": sid,
-                    "api_key": settings.fred_api_key,
-                    "file_type": "json",
-                    "sort_order": "desc",
-                    "limit": 3,
-                }
-                try:
-                    resp = await client.get(url, params=params)
-                    resp.raise_for_status()
-                    data = resp.json()
-                    obs = data.get("observations", [])
-                    if obs:
-                        latest = obs[0]
-                        val = latest.get("value", "N/A")
-                        date = latest.get("date", "")
-                        label = FRED_SERIES.get(sid, sid)
-                        lines.append(f"- {label}: {val} (as of {date})")
-                except Exception as e:
-                    logger.debug(f"FRED series request failed: {type(e).__name__}")
-    except Exception as e:
-        logger.warning(f"FRED failed: {type(e).__name__}")
-        return ""
-
-    if not lines:
-        logger.info("📊 FRED: OK but no data extracted")
-        return ""
-    logger.info(f"📊 FRED [{caller or '?'}]: OK — {len(lines)} indicators")
-    return "--- FRED Economic Data ---\n" + "\n".join(lines) + "\n--- End FRED ---"
+        results = await asyncio.gather(*(fetch(series_id) for series_id in ids[:5]))
+    sources = [source for source in results if source]
+    text = "\n".join(f"- {item['title']}: {item['snippet']} (as of {item['date']})\nSource: {item['url']}"
+                     for item in sources)
+    return Research(text, sources)

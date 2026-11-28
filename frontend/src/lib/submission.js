@@ -1,0 +1,14 @@
+// Reuse the same key when retrying a submission with an uncertain outcome.
+export function createSubmissionKeys(makeKey = () => crypto.randomUUID()) {
+  let previous
+  return {
+    get(input) {
+      const payload = JSON.stringify([input.problem, input.domain, input.geography])
+      if (previous?.payload !== payload) previous = { payload, key: makeKey() }
+      return previous.key
+    },
+    reset() {
+      previous = undefined
+    },
+  }
+}

@@ -2,7 +2,7 @@
 Layer 2: Agent 10 — Risk Analyst (parallel-eligible)
 Identifies top 10 startup risks and mitigation strategies.
 """
-from backend.agents.base import BaseAgent
+
 from backend.context import AgentInputs
 
 
@@ -42,21 +42,15 @@ Output EXACTLY this JSON:
 """
 
 
-class Agent10_RiskAnalyst(BaseAgent):
-    name = "Agent10_RiskAnalyst"
-
-    def build_prompt(self, ctx: AgentInputs, external_research: str = "") -> str:
-        idea = ctx.startup_idea
-        biz = ctx.business_model
-        revenue = biz.get("revenue_streams", [{}])
-        model_type = revenue[0].get("model", "SaaS") if revenue else "SaaS"
-        return PROMPT_TEMPLATE.format(
-            startup_name=idea.get("startup_name", "Our Startup"),
-            domain=ctx.domain or "Technology",
-            business_model_type=model_type,
-            tech_hint="Cloud SaaS, AI/ML, API-driven",
-            target_market=idea.get("target_customer", ""),
-        )
-
-    def parse_output(self, raw: str) -> dict:
-        return self.extract_json(raw)
+def build_prompt(ctx: AgentInputs, external_research: str = "") -> str:
+    idea = ctx.startup_idea
+    biz = ctx.business_model
+    revenue = biz.get("revenue_streams", [{}])
+    model_type = revenue[0].get("model", "SaaS") if revenue else "SaaS"
+    return PROMPT_TEMPLATE.format(
+        startup_name=idea.get("startup_name", "Our Startup"),
+        domain=ctx.domain or "Technology",
+        business_model_type=model_type,
+        tech_hint="Cloud SaaS, AI/ML, API-driven",
+        target_market=idea.get("target_customer", ""),
+    )

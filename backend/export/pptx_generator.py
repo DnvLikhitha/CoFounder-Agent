@@ -95,10 +95,12 @@ def generate_pptx(ctx: ReportData, *, notice="") -> bytes:
     _add_title(title_slide, idea.get("startup_name", "Startup Plan"))
     _add_subtitle(title_slide, idea.get("tagline", "Investor-ready pitch deck"))
     if notice:
-        _add_bullets(title_slide, [notice])
+        _add_bullets(title_slide, [notice[:400]] if len(notice) <= 400 else
+                     ["See speaker notes for result limitations."])
+        title_slide.notes_slide.notes_text_frame.text = notice
     _add_footer(title_slide, f"AI Startup Co-Founder Agent | Run ID: {ctx.run_id}")
 
-    # Remaining slides (skip slides[0] if it represents "The Problem" etc; Agent still includes 12 slides)
+    # Accepted pitch deck slides
     for s in slides_sorted:
         slide = prs.slides.add_slide(prs.slide_layouts[6])  # blank layout
         title = s.get("title") or s.get("headline") or f"Slide {s.get('slide_number', '')}"
@@ -120,8 +122,16 @@ def generate_pptx(ctx: ReportData, *, notice="") -> bytes:
 
         _add_footer(slide, f"Run ID: {ctx.run_id}")
 
+    references = [(item["title"] or "Source") + " — " + item["url"] for item in ctx.research_sources.values()]
+    assumptions = [f"{key.replace('_', ' ')}: {value}"
+                   for key, value in ctx.financial_projections.get("assumptions", {}).items()]
+    for label, entries in (("Financial assumptions", assumptions), ("Research sources", references)):
+        for offset in range(0, len(entries), 5):
+            slide = prs.slides.add_slide(prs.slide_layouts[6])
+            _add_title(slide, label)
+            _add_bullets(slide, entries[offset:offset + 5])
+
     out = BytesIO()
     prs.save(out)
     out.seek(0)
     return out.read()
-

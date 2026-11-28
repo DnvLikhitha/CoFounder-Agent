@@ -2,7 +2,7 @@
 Layer 4: Agent 14 — Pitch Deck Writer
 Writes all 12 slides of an investor pitch deck.
 """
-from backend.agents.base import BaseAgent
+
 from backend.agents.investor_metrics import investor_metrics
 from backend.context import AgentInputs
 
@@ -47,38 +47,29 @@ Include all 12 slides:
 """
 
 
-class Agent14_PitchDeck(BaseAgent):
-    name = "Agent14_PitchDeck"
+def build_prompt(ctx: AgentInputs, external_research: str = "") -> str:
+    idea = ctx.startup_idea
+    market = ctx.market_research
+    biz = ctx.business_model
+    pricing = ctx.pricing_strategy
+    comp = ctx.competitor_analysis
+    fin = ctx.financial_projections
 
-    def build_prompt(self, ctx: AgentInputs, external_research: str = "") -> str:
-        idea = ctx.startup_idea
-        market = ctx.market_research
-        biz = ctx.business_model
-        pricing = ctx.pricing_strategy
-        comp = ctx.competitor_analysis
-        fin = ctx.financial_projections
+    revenue_stream = biz.get("revenue_streams", [])
+    model = revenue_stream[0].get("model", "Unavailable") if revenue_stream else "Unavailable"
+    top_comp = comp["competitors"][0].get("name", "Unavailable") if comp.get("competitors") else "Unavailable"
+    tiers = pricing.get("tiers", [])
+    pricing_summary = " / ".join(f"{t['tier_name']}: ${t['price_monthly_usd']}/mo" for t in tiers[:3]
+                                 if t.get("tier_name") and t.get("price_monthly_usd") is not None)
 
-        revenue_stream = biz.get("revenue_streams", [])
-        model = revenue_stream[0].get("model", "Unavailable") if revenue_stream else "Unavailable"
-        top_comp = comp["competitors"][0].get("name", "Unavailable") if comp.get("competitors") else "Unavailable"
-        tiers = pricing.get("tiers", [])
-        pricing_summary = " / ".join(f"{t['tier_name']}: ${t['price_monthly_usd']}/mo" for t in tiers[:3]
-                                     if t.get("tier_name") and t.get("price_monthly_usd") is not None)
-
-        return PROMPT_TEMPLATE.format(
-            startup_name=idea.get("startup_name", "Our Startup"),
-            tagline=idea.get("tagline", ""),
-            problem_refined=ctx.problem_refined[:300],
-            value_prop=idea.get("value_proposition", "")[:200],
-            revenue_model=model,
-            top_competitor=top_comp,
-            key_differentiator=idea.get("key_differentiator", "")[:150],
-            pricing_summary=pricing_summary or "Unavailable",
-            **investor_metrics(market, fin),
-        )
-
-    def parse_output(self, raw: str) -> dict:
-        slides = self.extract_json(raw)
-        if isinstance(slides, list):
-            return {"slides": slides}
-        return slides
+    return PROMPT_TEMPLATE.format(
+        startup_name=idea.get("startup_name", "Our Startup"),
+        tagline=idea.get("tagline", ""),
+        problem_refined=ctx.problem_refined[:300],
+        value_prop=idea.get("value_proposition", "")[:200],
+        revenue_model=model,
+        top_competitor=top_comp,
+        key_differentiator=idea.get("key_differentiator", "")[:150],
+        pricing_summary=pricing_summary or "Unavailable",
+        **investor_metrics(market, fin),
+    )

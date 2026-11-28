@@ -35,6 +35,7 @@ class ReportData:
     geography: str | None
     created_at: datetime
     completed_at: datetime
+    research_sources: dict = field(default_factory=dict)
 
     problem_refined: str = ""               # Agent 0
     startup_idea: dict = field(default_factory=dict)           # Agent 1
