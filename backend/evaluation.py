@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, Valid
 
 from backend.agents.forecast import reviewed_forecast_error
 from backend.agents.investor_metrics import investor_metrics
-from backend.graph.agents import AGENTS
+from backend.graph.agents import AGENTS, model_tier
 
 JSON_VALUE = TypeAdapter(JsonValue)
 JSON_FENCE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
@@ -256,5 +256,6 @@ async def judge(llm, agent, founder, upstream, content, sources, citations, foun
                           "upstream": upstream, "output": content, "research_evidence": sources,
                           "citations": citations}, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     raw = await llm.complete(payload, system=judge_system(agent), temperature=0, max_tokens=4096,
-                             response_schema=JudgeResult.model_json_schema(), log_context=log_context)
+                             response_schema=JudgeResult.model_json_schema(), log_context=log_context,
+                             tier=model_tier(agent))
     return JudgeResult.model_validate(parse_json(raw))

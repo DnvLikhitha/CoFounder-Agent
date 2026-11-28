@@ -20,7 +20,8 @@ class GraphTests(unittest.IsolatedAsyncioTestCase):
             stack.enter_context(mock)
 
     async def test_all_agents_parallel_retry_and_pricing_revision(self):
-        provider = FixtureProvider(retry_pricing=True)
+        research_pair = {"market_research", "competitor_analysis"}
+        provider = FixtureProvider(retry_pricing=True, parallel_pair=research_pair)
         graph = build_graph(provider, InMemorySaver())
         await graph.ainvoke({"founder": FOUNDER}, CONFIG)
         first = (await graph.aget_state(CONFIG)).interrupts[0]
@@ -28,7 +29,7 @@ class GraphTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("annual discount", provider.prompts["pricing_strategy"])
         self.assertEqual(provider.calls["financial_projections"], 0)
         self.assertEqual(provider.calls["pricing_strategy"], 2)
-        self.assertTrue({"market_research", "competitor_analysis"} <= provider.parallel)
+        self.assertTrue(research_pair <= provider.parallel)
         await graph.ainvoke(Command(resume={first.id: {"decision": "revise", "feedback": "Reduce prices to $100."}}), CONFIG)
         second = (await graph.aget_state(CONFIG)).interrupts[0]
         self.assertNotEqual(first.id, second.id)

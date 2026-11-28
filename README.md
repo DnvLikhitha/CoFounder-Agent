@@ -2,7 +2,7 @@
 
 CoFounder-Agent turns a startup problem into a research-backed plan. Enter a problem and optionally an industry and geography. Sixteen agents develop the product, business, technical, and investor materials. Review the proposed pricing before the financial forecast runs, then browse results or download the plan.
 
-The local application uses React, Vite, JavaScript, FastAPI, LangGraph, Pydantic, and PostgreSQL on Supabase. Groq supplies generation and judging. SerpAPI supplies search results and FRED supplies macroeconomic observations. ReportLab and python-pptx generate PDF and PowerPoint files.
+The local application uses React, Vite, JavaScript, FastAPI, LangGraph, Pydantic, and PostgreSQL on Supabase. OpenRouter and opt-in Groq Free plan access supply generation and judging. SerpAPI supplies search results and FRED supplies macroeconomic observations. ReportLab and python-pptx generate PDF and PowerPoint files.
 
 ## Architecture
 
@@ -11,7 +11,7 @@ flowchart LR
     Browser["React + Vite"] <-->|"REST and SSE"| API["FastAPI"]
     API --> Graph["LangGraph in the API process"]
     Graph --> Agents["16 agent subgraphs"]
-    Agents --> Groq["Groq generation and judging"]
+    Agents --> Providers["OpenRouter and Groq generation and judging"]
     Agents --> Research["SerpAPI and FRED"]
     API --> Meta["Supabase PostgreSQL · run metadata"]
     Graph --> Checkpoints["Supabase PostgreSQL · native async checkpointer"]
@@ -53,13 +53,22 @@ The [agent definitions](backend/graph/agents.py) list exact dependencies, includ
 
 1. Pydantic checks the required shape, types, and constraints before an output enters shared state.
 2. Deterministic rules check fields where a program can reliably compare them. Examples include market sizing units, source URLs and claim paths, roadmap ordering and duration, required product features in the architecture, pricing, subscription revenue, costs, net profit, cumulative operating results, and selected investor metrics.
-3. A Groq judge sees the requirements, relevant accepted outputs, proposed output, and retrieved evidence. Each agent has its own evaluation scope. The judge returns a structured decision, scores, issues, and correction instructions. The judge treats supplied content as data. Numerical scores and detailed feedback stay in the backend.
+3. A model judge sees the requirements, relevant accepted outputs, proposed output, and retrieved evidence. Each agent has its own evaluation scope. The judge returns a structured decision, scores, issues, and correction instructions. The judge treats supplied content as data. Numerical scores and detailed feedback stay in the backend.
 
 LangGraph routes failed evaluations back to the affected agent with feedback. The default is two retries after the initial attempt. Outputs that exhaust retries are withheld. Required dependents skip their work, and agents with missing optional context may proceed with a warning. The run can still retain verified independent results and produce partial downloads.
 
-If an agent fails, check the FastAPI terminal. Each rejected attempt has a separate block with the agent name, run ID, failed check, retry decision, and one line per issue. Groq warnings include the agent, the generation or judging attempt, the model, and the HTTP status when available.
+If an agent fails, check the FastAPI terminal. Each rejected attempt has a separate block with the agent name, run ID, failed check, retry decision, and one line per issue. Provider warnings include the agent, the generation or judging attempt, the model, and the HTTP status when available.
 
-The provider adapter separately retries temporary connection errors, timeouts, server errors, and rate limits. It applies bounded exponential backoff, respects `Retry-After` within the request deadline, and can fall back to a second Groq model. Permanent rejections end the provider request. Groq SDK retries are disabled so the adapter owns the attempt limit.
+The shared HTTP client routes each agent by task. Problem Refiner and Idea Generator are standard tasks. Market Research, Pricing Strategy, Financial Projections, Technical Architecture, Database Schema, Security and Compliance, Pitch Deck, and Executive Summary are complex tasks. Each agent uses the same tier for generation and judging.
+
+| Tier | OpenRouter | Groq Free plan |
+| --- | --- | --- |
+| Standard | `baidu/ernie-5.5-flash-preview:free` | `openai/gpt-oss-20b` |
+| Complex | `nvidia/nemotron-3.5-super-vl:free` | `openai/gpt-oss-120b` |
+
+When Groq Free plan access is enabled, standard work prefers Groq and complex work prefers OpenRouter. Temporary failures and quota or availability errors can fall back to the other configured provider within the same tier. Retries are bounded and respect `Retry-After` when retrying the provider that returned it.
+
+For a standard task, OpenRouter can also try `particle-ai/particle-1:free` when the primary model is unavailable or its upstream provider is at capacity. OpenRouter applies account limits across free models. The client waits for a short minute reset when it fits the request deadline, and reports an exhausted daily quota promptly when Groq Free plan access is unavailable.
 
 Source records retain the actual URLs, available titles, snippets, and dates. Claim links must point to retrieved URLs. Estimates and assumptions remain visible where relevant. A valid source link or a passing judge decision alone cannot establish factual accuracy.
 
@@ -86,13 +95,13 @@ Fill in `backend/.env`. If the file already exists, edit it directly. Use the Su
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Required. Supabase PostgreSQL connection string, including the project’s TLS settings. |
-| `GROQ_API_KEY` | Required. Groq generation and evaluation. |
+| `OPENROUTER_API_KEY` | Enables OpenRouter's free model variants. Configure this or opt in to Groq Free plan access. |
+| `GROQ_API_KEY` and `GROQ_FREE_PLAN` | Optional. Set `GROQ_FREE_PLAN=true` only for a key from a Groq Free plan project. Groq model IDs are shared across plans. |
 | `SERPAPI_API_KEY` | Enables search evidence. |
 | `FRED_API_KEY` | Enables macroeconomic evidence. |
-| `GROQ_MODEL` and `GROQ_FALLBACK_MODEL` | Optional model IDs. |
 | `EVALUATION_RETRIES` | Optional. Defaults to 2, accepts 0–2. |
 | `MAX_CONCURRENT_RUNS` | Optional. Defaults to 2. |
-| `PROVIDER_TIMEOUT_SECONDS` | Optional. Defaults to 60 seconds per Groq request, including retries. |
+| `PROVIDER_TIMEOUT_SECONDS` | Optional. Defaults to 60 seconds per completion, including retries. |
 
 Initialize the database and start FastAPI:
 

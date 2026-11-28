@@ -54,3 +54,13 @@ AGENTS = {
                                  "pricing_strategy", "financial_projections"), ("risk_register",),
                                 outputs.ExecutiveSummary, agents.agent15_execsummary, "Executive Summary", "Investor"),
 }
+
+
+COMPLEX_AGENTS = frozenset({
+    "market_research", "pricing_strategy", "financial_projections", "tech_architecture",
+    "database_schema", "security_compliance", "pitch_deck", "executive_summary",
+})
+
+
+def model_tier(agent_id):
+    return "complex" if agent_id in COMPLEX_AGENTS else "standard"

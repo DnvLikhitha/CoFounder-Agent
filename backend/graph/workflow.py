@@ -14,7 +14,7 @@ from backend.context import AgentInputs
 from backend.evaluation import (
     RESEARCH_AGENTS, citations_for, deterministic_issues, json_issue, judge, validate_output, validation_issues,
 )
-from backend.graph.agents import AGENTS
+from backend.graph.agents import AGENTS, model_tier
 from backend.llm.client import ProviderError
 
 LOGGER = logging.getLogger(__name__)
@@ -61,6 +61,7 @@ class AgentState(AgentInput, total=False):
     feedback: str
     founder_feedback: str
     provider_failed: bool
+    provider_issue: str
     previous_pricing: JsonValue
 
 
@@ -153,16 +154,17 @@ def agent_graph(agent_id, spec, llm, retries):
             prompt += "\nCorrect these issues in the complete regenerated output: " + json.dumps(state["feedback"], ensure_ascii=False)
         max_tokens = {"financial_projections": 8192, "risk_register": 6144}.get(agent_id, 4096)
         try:
-            candidate = await llm.complete(prompt, max_tokens=max_tokens,
+            candidate = await llm.complete(prompt, max_tokens=max_tokens, tier=model_tier(agent_id),
                                            log_context=f"{spec.label} | {run_id()} | generation {attempt}")
-        except ProviderError:
-            return {"provider_failed": True, "candidate": "", "attempt": attempt}
+        except ProviderError as exc:
+            return {"provider_failed": True, "provider_issue": str(exc), "candidate": "", "attempt": attempt}
         return {"provider_failed": False, "candidate": candidate, "attempt": attempt}
 
     async def evaluate(state: AgentState):
         history = state.get("evaluated", {}).get("evaluations", [])
         if state["provider_failed"]:
-            return rejected(state, "provider", ["The AI provider could not generate a response."], history, retry=False)
+            issue = state.get("provider_issue") or "The AI provider could not generate a response."
+            return rejected(state, "provider", [issue], history, retry=False)
         content, errors = validate_output(agent_id, state["candidate"])
         if errors:
             return rejected(state, "schema", errors, history)
@@ -186,8 +188,8 @@ def agent_graph(agent_id, spec, llm, retries):
         try:
             judgment = await judge(llm, agent_id, state["founder"], state["upstream"], content, sources, citations,
                                    review_context, log_context=f"{spec.label} | {run_id()} | judge {state['attempt']}")
-        except ProviderError:
-            return rejected(state, "judge_provider", ["The AI judge was unavailable."], history, retry=False)
+        except ProviderError as exc:
+            return rejected(state, "judge_provider", [str(exc) or "The AI judge was unavailable."], history, retry=False)
         except ValidationError as exc:
             return reject_judge_response(state, history, validation_issues(exc))
         except json.JSONDecodeError as exc:

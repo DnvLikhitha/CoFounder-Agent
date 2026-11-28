@@ -65,7 +65,8 @@ def forecast(tiers):
 
 
 class FixtureProvider:
-    def __init__(self, *, pause=0.02, fail_agent=None, gate_agent=None, judge_invalid=False, retry_pricing=False):
+    def __init__(self, *, pause=0.02, fail_agent=None, gate_agent=None, judge_invalid=False, retry_pricing=False,
+                 parallel_pair=()):
         self.pause = pause
         self.fail_agent = fail_agent
         self.gate_agent = gate_agent
@@ -78,6 +79,8 @@ class FixtureProvider:
         self.prompts = {}
         self.running = set()
         self.parallel = set()
+        self.parallel_pair = set(parallel_pair)
+        self.parallel_started = asyncio.Event()
         self.pricing = deepcopy(OUTPUTS["pricing_strategy"]["tiers"])
 
     async def complete(self, prompt, *, system="", **options):
@@ -100,6 +103,10 @@ class FixtureProvider:
         if len(self.running) > 1:
             self.parallel.update(self.running)
         try:
+            if agent in self.parallel_pair:
+                if self.parallel_pair <= self.running:
+                    self.parallel_started.set()
+                await asyncio.wait_for(self.parallel_started.wait(), timeout=5)
             if agent == self.gate_agent:
                 self.entered.set()
                 await self.gate.wait()

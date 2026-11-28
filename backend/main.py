@@ -5,6 +5,7 @@ import json
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
+import httpx
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,7 +19,7 @@ from backend.config import settings
 from backend.database import Runs, database_pool
 from backend.export.report import export_run
 from backend.graph.workflow import build_graph
-from backend.llm.client import GroqClient
+from backend.llm.client import ProviderClient
 from backend.runs import RunManager
 from backend.safe_logging import SafeRequests, configure_safe_logging
 from backend.schemas import PricingDecision, RunInput
@@ -32,9 +33,15 @@ def create_app(config=settings, *, provider=None):
     async def lifespan(app):
         configure_safe_logging()
         url = config.database_url.get_secret_value()
-        if not url or (provider is None and not config.groq_api_key.get_secret_value()):
-            raise RuntimeError("Set DATABASE_URL and GROQ_API_KEY in backend/.env.")
+        if not url:
+            raise RuntimeError("Set DATABASE_URL in backend/.env.")
         async with AsyncExitStack() as stack:
+            llm = provider
+            if llm is None:
+                http = await stack.enter_async_context(httpx.AsyncClient())
+                llm = ProviderClient(config, http)
+                if not llm.configured:
+                    raise RuntimeError("Set OPENROUTER_API_KEY or enable GROQ_FREE_PLAN with a free Groq key.")
             pool = await stack.enter_async_context(database_pool(url))
             try:
                 async with pool.connection() as conn:
@@ -42,10 +49,6 @@ def create_app(config=settings, *, provider=None):
                     await conn.execute("SELECT 1 FROM cofounder.checkpoint_migrations LIMIT 0")
             except (psycopg.Error, PoolTimeout):
                 raise RuntimeError("Database unavailable. Check DATABASE_URL and run python -m backend.database.") from None
-            llm = provider
-            if llm is None:
-                llm = GroqClient(config)
-                await stack.enter_async_context(llm.groq)
             graph = build_graph(llm, AsyncPostgresSaver(pool), config.evaluation_retries)
             manager = RunManager(Runs(pool), graph, config.max_concurrent_runs)
             app.state.runs = manager

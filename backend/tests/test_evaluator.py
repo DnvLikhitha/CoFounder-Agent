@@ -25,6 +25,7 @@ class JudgeRoutingTests(unittest.IsolatedAsyncioTestCase):
         for agent in ("problem_refined", "market_research"):
             await judge(llm, agent, {"problem": "Students struggle to find internships."}, {}, {}, [], [], None)
         refiner, market = [call.kwargs["system"] for call in llm.complete.await_args_list]
+        self.assertEqual([call.kwargs["tier"] for call in llm.complete.await_args_list], ["standard", "complex"])
         self.assertIn("founder's input as the grounding reference", refiner)
         self.assertIn("Reject invented study findings, figures, or citations", refiner)
         self.assertNotIn("pre-research problem framing", market)
