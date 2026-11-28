@@ -23,27 +23,6 @@ class GraphTests(unittest.IsolatedAsyncioTestCase):
         for mock in mock_research():
             stack.enter_context(mock)
 
-    async def test_judge_provider_retries_reuse_the_draft_after_30_and_60_seconds(self):
-        drafts = []
-
-        class BusyJudge(FixtureProvider):
-            async def complete(self, prompt, **options):
-                if options.get("response_schema") and json.loads(prompt)["agent"] == "problem_refined":
-                    drafts.append(prompt)
-                    if len(drafts) < 3:
-                        raise ProviderError("Upstream capacity reached.", retryable=True)
-                return await super().complete(prompt, **options)
-
-        provider = BusyJudge(fail_agent="startup_idea")
-        graph = build_graph(provider, InMemorySaver(), evaluation_retries=0)
-        with patch("backend.graph.workflow.time", return_value=1000), patch("backend.graph.workflow.sleep") as wait:
-            final = await graph.ainvoke({"founder": FOUNDER}, CONFIG)
-        self.assertEqual([call.args[0] for call in wait.await_args_list], [30, 60])
-        self.assertEqual(len(drafts), 3)
-        self.assertEqual(len(set(drafts)), 1)
-        self.assertEqual(provider.calls["problem_refined"], 1)
-        self.assertEqual(final["outcomes"]["problem_refined"]["status"], "succeeded")
-
     async def test_competitor_schema_retry_survives_temporary_generation_failure(self):
         prompts = []
 
@@ -70,31 +49,28 @@ class GraphTests(unittest.IsolatedAsyncioTestCase):
         saved = await graph.aget_state(CONFIG)
         self.assertEqual(saved.values["outcomes"]["competitor_analysis"]["status"], "succeeded")
 
-    async def test_judge_respects_provider_reset_and_stops_after_two_cooldowns(self):
-        class UnavailableJudge(FixtureProvider):
+    async def test_generation_respects_provider_reset_and_stops_after_two_cooldowns(self):
+        class UnavailableProvider(FixtureProvider):
             async def complete(self, prompt, **options):
-                if options.get("response_schema"):
-                    self.judged["problem_refined"] += 1
-                    raise ProviderError("Free quota is exhausted.", retryable=True, retry_after_seconds=120)
-                return await super().complete(prompt, **options)
+                self.calls["problem_refined"] += 1
+                raise ProviderError("Free quota is exhausted.", retryable=True, retry_after_seconds=120)
 
-        provider = UnavailableJudge()
+        provider = UnavailableProvider()
         graph = build_graph(provider, InMemorySaver())
         with patch("backend.graph.workflow.time", return_value=1000), patch("backend.graph.workflow.sleep") as wait:
             final = await graph.ainvoke({"founder": FOUNDER}, CONFIG)
         self.assertEqual([call.args[0] for call in wait.await_args_list], [120, 120])
-        self.assertEqual(provider.judged["problem_refined"], 3)
-        self.assertEqual(provider.calls["problem_refined"], 1)
+        self.assertEqual(provider.calls["problem_refined"], 3)
         outcome = final["outcomes"]["problem_refined"]
         self.assertEqual(outcome["status"], "failed")
         self.assertEqual(outcome["warnings"], ["Free quota is exhausted."])
 
-    async def test_resume_preserves_saved_draft_and_remaining_judge_cooldown(self):
+    async def test_resume_preserves_remaining_generation_cooldown(self):
         class BusyOnce(FixtureProvider):
             busy = True
 
             async def complete(self, prompt, **options):
-                if options.get("response_schema") and self.busy:
+                if self.busy:
                     self.busy = False
                     raise ProviderError("Temporarily unavailable.", retryable=True)
                 return await super().complete(prompt, **options)
@@ -127,7 +103,7 @@ class GraphTests(unittest.IsolatedAsyncioTestCase):
         await graph.ainvoke({"founder": FOUNDER}, CONFIG)
         first = (await graph.aget_state(CONFIG)).interrupts[0]
         self.assertEqual(first.value["content"]["tiers"][0]["price_monthly_usd"], 125)
-        self.assertIn("annual discount", provider.prompts["pricing_strategy"])
+        self.assertIn("Annual pricing must not exceed twelve monthly payments.", provider.prompts["pricing_strategy"])
         self.assertEqual(provider.calls["financial_projections"], 0)
         self.assertEqual(provider.calls["pricing_strategy"], 2)
         self.assertTrue(research_pair <= provider.parallel)
@@ -137,13 +113,12 @@ class GraphTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second.value["content"]["tiers"][0]["price_monthly_usd"], 100)
         self.assertIn("Reduce prices to $100.", provider.prompts["pricing_strategy"])
         self.assertIn("Previous pricing draft", provider.prompts["pricing_strategy"])
-        self.assertEqual(provider.judged["pricing_strategy"], 3)
         self.assertEqual(provider.calls["financial_projections"], 0)
         final = await graph.ainvoke(Command(resume={second.id: {"decision": "approve"}}), CONFIG)
         self.assertEqual(final["status"], "succeeded")
         self.assertEqual(set(final["outcomes"]), set(AGENTS))
         self.assertEqual(provider.calls["problem_refined"], 1)
-        self.assertEqual(provider.calls["pricing_strategy"], 3)
+        self.assertEqual(provider.calls, {agent: 3 if agent == "pricing_strategy" else 1 for agent in AGENTS})
         self.assertIn("CFO with 15 years", provider.prompts["financial_projections"])
         self.assertIn("Competitive Intelligence Analyst", provider.prompts["competitor_analysis"])
         self.assertEqual(final["outcomes"]["financial_projections"]["content"]["pricing_assumptions"]["Campus Pilot"]
@@ -161,7 +136,6 @@ class GraphTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(outcomes["financial_projections"]["status"], "skipped")
         self.assertEqual(outcomes["mvp_roadmap"]["status"], "succeeded")
         self.assertEqual(provider.calls["pricing_strategy"], 3)
-        self.assertEqual(provider.judged["pricing_strategy"], 0)
         self.assertEqual(provider.calls["financial_projections"], 0)
 
     async def test_problem_refiner_logs_failed_schema_attempts_and_missing_field(self):
@@ -178,13 +152,3 @@ class GraphTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Leave market sizing to Market Research", provider.prompts["problem_refined"])
         self.assertEqual(result["outcomes"]["problem_refined"]["warnings"],
                          ["The output could not be verified and was withheld."])
-
-    async def test_invalid_judgment_is_never_accepted_and_retry_limit_is_configurable(self):
-        provider = FixtureProvider(judge_invalid=True)
-        graph = build_graph(provider, InMemorySaver(), evaluation_retries=1)
-        await graph.ainvoke({"founder": FOUNDER}, CONFIG)
-        checkpoint = await graph.aget_state(CONFIG)
-        result = await graph.ainvoke(Command(resume={checkpoint.interrupts[0].id: {"decision": "approve"}}), CONFIG)
-        self.assertEqual(result["status"], "partial")
-        self.assertEqual(provider.judged["mvp_roadmap"], 2)
-        self.assertEqual(result["outcomes"]["mvp_roadmap"]["evaluations"][-1]["stage"], "judge_schema")

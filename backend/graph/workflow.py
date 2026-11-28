@@ -9,18 +9,17 @@ from typing import Annotated, Literal, TypedDict
 from langgraph.config import get_config, get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
-from pydantic import JsonValue, ValidationError
+from pydantic import JsonValue
 
 from backend.agents.types import Research, Source
 from backend.context import AgentInputs
-from backend.evaluation import (
-    RESEARCH_AGENTS, citations_for, deterministic_issues, json_issue, judge, validate_output, validation_issues,
-)
+from backend.evaluation import RESEARCH_AGENTS, citations_for, deterministic_issues, validate_output
 from backend.graph.agents import AGENTS, model_tier
 from backend.llm.client import ProviderError
 
 LOGGER = logging.getLogger(__name__)
 PRICING = "pricing_strategy"
+WORKFLOW_VERSION = 2
 PROVIDER_COOLDOWNS = (30, 60)
 
 
@@ -39,6 +38,7 @@ def merge_outcomes(left: dict[str, Outcome], right: dict[str, Outcome]) -> dict[
 
 class RunState(TypedDict, total=False):
     founder: dict[str, str | None]
+    workflow_version: int
     outcomes: Annotated[dict[str, Outcome], merge_outcomes]
     completed_at: str
     status: Literal["succeeded", "partial", "failed"]
@@ -67,8 +67,6 @@ class AgentState(AgentInput, total=False):
     provider_issue: str
     generation_cooldowns: int
     generation_retry_at: float | None
-    judge_cooldowns: int
-    judge_retry_at: float | None
     previous_pricing: JsonValue
 
 
@@ -107,10 +105,6 @@ def agent_graph(agent_id, spec, llm, retries):
         if exc.retryable and used < len(PROVIDER_COOLDOWNS):
             return exc.retry_after_seconds or PROVIDER_COOLDOWNS[used]
         return None
-
-    def log_cooldown(stage, used, delay, issue):
-        LOGGER.warning("\n%s | %s cooldown %d/%d | retrying in %.0f seconds\n  Run %s\n  - %s",
-                       spec.label, stage, used + 1, len(PROVIDER_COOLDOWNS), delay, run_id(), issue)
 
     async def prepare(state: AgentState):
         outcomes = state.get("outcomes", {})
@@ -176,13 +170,13 @@ def agent_graph(agent_id, spec, llm, retries):
             cooldowns = state.get("generation_cooldowns", 0)
             delay = provider_cooldown(exc, cooldowns)
             if delay is not None:
-                log_cooldown("generation", cooldowns, delay, str(exc))
+                LOGGER.warning("\n%s | generation cooldown %d/%d | retrying in %.0f seconds\n  Run %s\n  - %s",
+                               spec.label, cooldowns + 1, len(PROVIDER_COOLDOWNS), delay, run_id(), str(exc))
                 return {"generation_cooldowns": cooldowns + 1, "generation_retry_at": time() + delay}
             return {"provider_failed": True, "provider_issue": str(exc), "candidate": "", "attempt": attempt}
-        return {"provider_failed": False, "candidate": candidate, "attempt": attempt,
-                "judge_cooldowns": 0, "judge_retry_at": None}
+        return {"provider_failed": False, "candidate": candidate, "attempt": attempt}
 
-    async def evaluate(state: AgentState):
+    def evaluate(state: AgentState):
         history = state.get("evaluated", {}).get("evaluations", [])
         if state["provider_failed"]:
             issue = state.get("provider_issue") or "The AI provider could not generate a response."
@@ -204,77 +198,38 @@ def agent_graph(agent_id, spec, llm, retries):
         issues = deterministic_issues(agent_id, content, state["upstream"], citations, sources)
         if issues:
             return rejected(state, "deterministic", issues, history)
-        review_context = None
-        if state.get("founder_feedback"):
-            review_context = {"request": state["founder_feedback"], "previous_draft": state["previous_pricing"]}
-        cooldowns = state.get("judge_cooldowns", 0)
-        try:
-            judgment = await judge(llm, agent_id, state["founder"], state["upstream"], content, sources, citations,
-                                   review_context,
-                                   log_context=f"{spec.label} | {run_id()} | judge {state['attempt']}.{cooldowns + 1}")
-        except ProviderError as exc:
-            issue = str(exc) or "The AI judge was unavailable."
-            delay = provider_cooldown(exc, cooldowns)
-            if delay is not None:
-                log_cooldown("judge", cooldowns, delay, issue)
-                return {"judge_cooldowns": cooldowns + 1, "judge_retry_at": time() + delay,
-                        "evaluated": {"status": "failed", "evaluations": [*history, {
-                            "stage": "judge_provider", "attempt": state["attempt"], "issues": [issue],
-                        }]}}
-            return rejected(state, "judge_provider", [issue], history, retry=False)
-        except ValidationError as exc:
-            return reject_judge_response(state, history, validation_issues(exc))
-        except json.JSONDecodeError as exc:
-            return reject_judge_response(state, history, [json_issue(exc)])
-        except (TypeError, ValueError, RecursionError):
-            return reject_judge_response(state, history)
-        assessment = judgment.model_dump()
-        if not judgment.passed:
-            return rejected(state, "judge", [*judgment.issues, judgment.feedback], history, assessment=assessment)
         warnings = list(state["warnings"])
         if agent_id in {"market_research", "competitor_analysis"} and not citations:
             warnings.append("No claim-level citations were available. Treat this analysis as provisional.")
+        evaluation = {"stage": "deterministic", "attempt": state["attempt"], "issues": []}
         return {"evaluated": {"status": "succeeded", "content": content, "sources": sources, "citations": citations,
-                              "warnings": warnings,
-                              "evaluations": [*history, {"stage": "judge", "attempt": state["attempt"],
-                                                         "assessment": assessment}]}}
+                              "warnings": warnings, "evaluations": [*history, evaluation]}}
 
-    def reject_judge_response(state, history, details=None):
-        return rejected(state, "judge_schema",
-                        ["The judge returned an invalid assessment. Regenerate a concise complete output."],
-                        history, details=details)
-
-    def rejected(state, stage, issues, history, *, retry=True, assessment=None, details=None):
+    def rejected(state, stage, issues, history, *, retry=True):
         attempt = state["attempt"]
         will_retry = retry and attempt <= retries
-        diagnostics = details or issues
-        evaluation = {"stage": stage, "attempt": attempt, "issues": diagnostics, "assessment": assessment}
-        lines = "\n".join(f"  - {json.dumps(issue, ensure_ascii=False)[1:-1]}" for issue in diagnostics)
+        evaluation = {"stage": stage, "attempt": attempt, "issues": issues}
+        lines = "\n".join(f"  - {json.dumps(issue, ensure_ascii=False)[1:-1]}" for issue in issues)
         LOGGER.warning(
             "\n%s (%s) | attempt %d/%d | stage=%s | %s\n  Run %s\n%s",
             spec.label, agent_id, attempt, retries + 1, stage,
             "retrying" if will_retry else "output withheld", run_id(), lines[:3000],
         )
-        warning = (issues[0] if stage in {"provider", "judge_provider"}
-                   else "The output could not be verified and was withheld.")
+        warning = issues[0] if stage == "provider" else "The output could not be verified and was withheld."
         return {"feedback": "\n".join(issues)[:3000] if will_retry else "",
                 "evaluated": {"status": "failed", "warnings": [warning], "evaluations": [*history, evaluation]}}
 
     def route_evaluation(state: AgentState):
-        if state.get("judge_retry_at") is not None:
-            return "judge_cooldown"
         if state["evaluated"]["status"] == "succeeded":
             return "review" if agent_id == PRICING else "publish"
         return "generate" if state["feedback"] else "publish"
 
-    def cooldown_node(deadline_key):
-        async def wait(state: AgentState):
-            get_stream_writer()({"type": "agent_retrying", "agent": agent_id})
-            remaining = state[deadline_key] - time()
-            if remaining > 0:
-                await sleep(remaining)
-            return {deadline_key: None}
-        return wait
+    async def generation_cooldown(state: AgentState):
+        get_stream_writer()({"type": "agent_retrying", "agent": agent_id})
+        remaining = state["generation_retry_at"] - time()
+        if remaining > 0:
+            await sleep(remaining)
+        return {"generation_retry_at": None}
 
     def review_pricing(state: AgentState):
         outcome = state["evaluated"]
@@ -292,8 +247,7 @@ def agent_graph(agent_id, spec, llm, retries):
     graph.add_node("prepare", prepare)
     graph.add_node("generate", generate)
     graph.add_node("evaluate", evaluate)
-    graph.add_node("generation_cooldown", cooldown_node("generation_retry_at"))
-    graph.add_node("judge_cooldown", cooldown_node("judge_retry_at"))
+    graph.add_node("generation_cooldown", generation_cooldown)
     graph.add_node("publish", publish)
     graph.add_edge(START, "prepare")
     graph.add_conditional_edges("prepare", lambda state: "publish" if "evaluated" in state else "generate",
@@ -302,8 +256,7 @@ def agent_graph(agent_id, spec, llm, retries):
                                 if state.get("generation_retry_at") is not None else "evaluate",
                                 ["generation_cooldown", "evaluate"])
     graph.add_edge("generation_cooldown", "generate")
-    graph.add_edge("judge_cooldown", "evaluate")
-    routes = ["generate", "publish", "judge_cooldown"]
+    routes = ["generate", "publish"]
     if agent_id == PRICING:
         graph.add_node("review", review_pricing)
         graph.add_conditional_edges("review", lambda state: "generate" if state["founder_feedback"] else "publish",

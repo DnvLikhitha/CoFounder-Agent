@@ -2,42 +2,9 @@
 from copy import deepcopy
 import json
 import unittest
-from unittest.mock import AsyncMock
 
-from pydantic import ValidationError
-
-from backend.evaluation import JudgeResult, citations_for, deterministic_issues, forecast_issues, judge, judge_system, validate_output
-from backend.graph.agents import AGENTS
-from backend.tests.provider_fixture import OUTPUTS, PASS, SOURCE, forecast
-
-
-class JudgeRoutingTests(unittest.IsolatedAsyncioTestCase):
-    def test_each_agent_has_its_own_rubric(self):
-        prompts = {agent: judge_system(agent) for agent in AGENTS}
-        self.assertEqual(len(set(prompts.values())), len(AGENTS))
-        self.assertIn("only for the current agent's scope", prompts["startup_idea"])
-        self.assertIn("Treat proposed advantages as hypotheses", prompts["startup_idea"])
-        self.assertIn("approved pricing", prompts["financial_projections"])
-        self.assertIn("empty competitor list with an explicit evidence limitation satisfies completeness",
-                      prompts["competitor_analysis"])
-        self.assertIn("uncertainty about segment pain, regulation", prompts["market_research"])
-
-    async def test_only_problem_refiner_uses_pre_research_rubric(self):
-        llm = AsyncMock()
-        llm.complete.return_value = json.dumps(PASS)
-        for agent in ("problem_refined", "market_research"):
-            await judge(llm, agent, {"problem": "Students struggle to find internships."}, {}, {}, [], [], None)
-        refiner, market = [call.kwargs["system"] for call in llm.complete.await_args_list]
-        self.assertEqual([call.kwargs["tier"] for call in llm.complete.await_args_list], ["standard", "complex"])
-        self.assertIn("founder's input as the grounding reference", refiner)
-        self.assertIn("Reject invented study findings, figures, or citations", refiner)
-        self.assertNotIn("pre-research problem framing", market)
-        self.assertIn("factual claims are supported by supplied evidence", market)
-        self.assertIn("null TAM, SAM, SOM, CAGR, and segment-size figures satisfy completeness", market)
-        self.assertIn("Reject unsupported factual assertions", market)
-        schema = llm.complete.await_args.kwargs["response_schema"]
-        self.assertEqual(schema["properties"]["relevance"]["maximum"], 2)
-        self.assertEqual(schema["properties"]["issues"]["maxItems"], 8)
+from backend.evaluation import citations_for, deterministic_issues, forecast_issues, validate_output
+from backend.tests.provider_fixture import OUTPUTS, SOURCE, forecast
 
 
 class EvaluationTests(unittest.TestCase):
@@ -80,9 +47,3 @@ class EvaluationTests(unittest.TestCase):
                     "financial_projections": forecast(OUTPUTS["pricing_strategy"]["tiers"])}
         output = {"key_metrics_snapshot": {"12mo_arr": "$99,999"}}
         self.assertIn("12mo_arr", deterministic_issues("executive_summary", output, upstream, [], [])[0])
-
-    def test_structured_judge_rejects_missing_feedback_and_inconsistent_pass(self):
-        self.assertTrue(JudgeResult.model_validate(PASS).passed)
-        for overrides in ({"passed": False}, {"issues": ["Wrong totals"]}, {"consistency": 9}, {"relevance": True}):
-            with self.subTest(overrides=overrides), self.assertRaises(ValidationError):
-                JudgeResult.model_validate({**PASS, **overrides})

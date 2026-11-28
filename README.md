@@ -2,7 +2,7 @@
 
 CoFounder-Agent turns a startup problem into a research-backed plan. Enter a problem and optionally an industry and geography. Sixteen agents develop the product, business, technical, and investor materials. Review the proposed pricing before the financial forecast runs, then browse results or download the plan.
 
-The local application uses React, Vite, JavaScript, FastAPI, LangGraph, Pydantic, and PostgreSQL on Supabase. OpenRouter and opt-in Groq Free plan access supply generation and judging. SerpAPI supplies search results and FRED supplies macroeconomic observations. ReportLab and python-pptx generate PDF and PowerPoint files.
+The local application uses React, Vite, JavaScript, FastAPI, LangGraph, Pydantic, and PostgreSQL on Supabase. OpenRouter and opt-in Groq Free plan access generate agent outputs. SerpAPI supplies search results and FRED supplies macroeconomic observations. ReportLab and python-pptx generate PDF and PowerPoint files.
 
 ## Architecture
 
@@ -11,7 +11,7 @@ flowchart LR
     Browser["React + Vite"] <-->|"REST and SSE"| API["FastAPI"]
     API --> Graph["LangGraph in the API process"]
     Graph --> Agents["16 agent subgraphs"]
-    Agents --> Providers["OpenRouter and Groq generation and judging"]
+    Agents --> Providers["OpenRouter and Groq generation"]
     Agents --> Research["SerpAPI and FRED"]
     API --> Meta["Supabase PostgreSQL · run metadata"]
     Graph --> Checkpoints["Supabase PostgreSQL · native async checkpointer"]
@@ -53,15 +53,14 @@ The [agent definitions](backend/graph/agents.py) list exact dependencies, includ
 
 1. Pydantic checks the required shape, types, and constraints before an output enters shared state.
 2. Deterministic rules check fields where a program can reliably compare them. Examples include market sizing units, source URLs and claim paths, roadmap ordering and duration, required product features in the architecture, pricing, subscription revenue, costs, net profit, cumulative operating results, and selected investor metrics.
-3. A model judge sees the requirements, relevant accepted outputs, proposed output, and retrieved evidence. Each agent has its own evaluation scope. The judge returns a structured decision, scores, issues, and correction instructions. The judge treats supplied content as data. Numerical scores and detailed feedback stay in the backend.
 
 LangGraph routes failed evaluations back to the affected agent with feedback. The default is two retries after the initial attempt. Outputs that exhaust retries are withheld. Required dependents skip their work, and agents with missing optional context may proceed with a warning. The run can still retain verified independent results and produce partial downloads.
 
-If an agent fails, check the FastAPI terminal. Each rejected attempt has a separate block with the agent name, run ID, failed check, retry decision, and one line per issue. Provider warnings include the agent, the generation or judging attempt, the model, and the HTTP status when available.
+If an agent fails, check the FastAPI terminal. Each rejected attempt has a separate block with the agent name, run ID, failed check, retry decision, and one line per issue. Provider warnings include the agent, generation attempt, model, and HTTP status when available.
 
-If providers are temporarily unavailable, LangGraph retries the affected generation or judging call after 30 seconds, then 60 seconds. Generation keeps any correction feedback and judging uses the saved draft. A provider's retry or quota-reset time takes precedence. The saved deadline survives a restart when the run is explicitly resumed. A judge that rejects the draft on quality grounds still sends feedback to the generator.
+If providers are temporarily unavailable, LangGraph retries the affected generation call after 30 seconds, then 60 seconds, keeping any correction feedback. A provider's retry or quota-reset time takes precedence. The saved deadline survives a restart when the run is explicitly resumed.
 
-The shared HTTP client routes each agent by task. Problem Refiner and Idea Generator are standard tasks. Market Research, Pricing Strategy, Financial Projections, Technical Architecture, Database Schema, Security and Compliance, Pitch Deck, and Executive Summary are complex tasks. Each agent uses the same tier for generation and judging.
+The shared HTTP client routes each agent by task. Problem Refiner and Idea Generator are standard tasks. Market Research, Pricing Strategy, Financial Projections, Technical Architecture, Database Schema, Security and Compliance, Pitch Deck, and Executive Summary are complex tasks.
 
 | Tier | OpenRouter | Groq Free plan |
 | --- | --- | --- |
@@ -72,7 +71,7 @@ When Groq Free plan access is enabled, standard work prefers Groq and complex wo
 
 For a standard task, OpenRouter can also try `particle-ai/particle-1:free` when the primary model is unavailable or its upstream provider is at capacity. OpenRouter applies account limits across free models. The running backend remembers an account reset and skips OpenRouter on new requests until that reset. When Groq can be retried sooner, the workflow uses the shorter Groq cooldown.
 
-Source records retain the actual URLs, available titles, snippets, and dates. Claim links must point to retrieved URLs. Estimates and assumptions remain visible where relevant. A valid source link or a passing judge decision alone cannot establish factual accuracy.
+Source records retain the actual URLs, available titles, snippets, and dates. Claim links must point to retrieved URLs. Estimates and assumptions remain visible where relevant. Schema and deterministic checks establish structural and logical validity. Factual accuracy still depends on the quality of the supplied evidence.
 
 ### Pricing, persistence, and history
 
@@ -142,5 +141,5 @@ npm.cmd run test:browser
 ## Known limitations
 
 - Research coverage depends on the available evidence, provider quotas, and results. Financial projections are estimates. The forecast validates recurring tier revenue and operating profit and identifies other revenue as an exclusion.
-- An interrupted run needs a valid native checkpoint for explicit resumption. The backend tracks active runs in one process.
+- An interrupted run needs a native checkpoint from the current workflow version for explicit resumption. Incomplete runs from an earlier version appear as saved runs in history. The backend tracks active runs in one process.
 - Older saved runs are available for viewing and deletion from local history. Resumption and exports are available for compatible current runs.

@@ -81,7 +81,6 @@ test('React and FastAPI complete the 16-agent workflow through PostgreSQL', { ti
   await page.getByText('Slide 1 of 12').waitFor()
   await page.getByRole('button', { name: 'Next slide' }).click()
   await page.getByText('Slide 2 of 12').waitFor()
-  assert.equal(await page.getByText('Evaluator scores').count(), 0)
   assert.ok(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth))
   for (const [label, extension] of [['Markdown', 'md'], ['PDF', 'pdf'], ['PowerPoint', 'pptx']]) {
     const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: label }).click()])

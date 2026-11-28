@@ -9,7 +9,6 @@ from unittest.mock import patch
 import httpx
 
 from backend.config import Settings
-from backend.evaluation import JudgeResult
 from backend.llm.client import ENDPOINTS, ProviderClient, ProviderError, retry_after
 
 
@@ -28,6 +27,8 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             payload = {"error": error_data} if status != 200 else {
                 "choices": [{"finish_reason": "stop", "message": {"content": "{}"}}],
             }
+            if status == 200 and isinstance(error, dict):
+                payload = error
             return httpx.Response(status, headers=headers, json=payload)
 
         self.http = await self.enterAsyncContext(httpx.AsyncClient(transport=httpx.MockTransport(transport)))
@@ -64,18 +65,14 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["max_completion_tokens"], 4096)
         self.assertNotIn("response_format", body)
 
-    async def test_schema_and_model_tier_survive_a_cross_provider_rate_limit(self):
+    async def test_model_tier_survives_a_cross_provider_rate_limit(self):
         self.replies = [(429, {"Retry-After": "120"}, "rate_limit"), (200, {}, None)]
-        schema = JudgeResult.model_json_schema()
         with patch("backend.llm.client.uniform", return_value=0), self.assertLogs("backend.llm.client") as logs:
-            await self.client.complete("judge JSON", tier="complex", response_schema=schema,
-                                       log_context="Financial Projections | judge 1")
+            await self.client.complete("generate JSON", tier="complex",
+                                       log_context="Financial Projections | generation 1")
         self.assertEqual(self.models, ["nvidia/nemotron-3.5-super-vl:free", "openai/gpt-oss-120b"])
         self.assertEqual([str(request.url) for request in self.requests], [ENDPOINTS["openrouter"], ENDPOINTS["groq"]])
-        for request in self.requests:
-            self.assertEqual(json.loads(request.content)["response_format"]["json_schema"]["schema"], schema)
-        self.assertEqual(json.loads(self.requests[0].content)["provider"], {"require_parameters": True})
-        self.assertIn("[Financial Projections | judge 1] openrouter", logs.output[0])
+        self.assertIn("[Financial Projections | generation 1] openrouter", logs.output[0])
 
     async def test_rate_limit_honors_retry_after_on_same_provider(self):
         client = self.make_client()
@@ -85,13 +82,32 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         wait.assert_awaited_once_with(2)
         self.assertEqual(self.models, ["baidu/ernie-5.5-flash-preview:free"] * 2)
 
+    async def test_groq_429_then_empty_length_response_uses_next_model_for_same_prompt(self):
+        cutoff = {"choices": [{"finish_reason": "length", "message": {"content": ""}}]}
+        self.replies = [(429, {}, "rate_limit"), (200, {}, cutoff), (200, {}, None)]
+        with patch("backend.llm.client.uniform", return_value=0):
+            result = await self.client.complete("Generate the output")
+        self.assertEqual(result, "{}")
+        self.assertEqual(self.models, ["openai/gpt-oss-20b", "baidu/ernie-5.5-flash-preview:free",
+                                       "particle-ai/particle-1:free"])
+        for request in self.requests:
+            body = json.loads(request.content)
+            self.assertEqual(body["messages"][-1]["content"], "Generate the output")
+
+    async def test_truncated_response_without_a_fallback_is_a_provider_error(self):
+        cutoff = {"choices": [{"finish_reason": "length", "message": {"content": '{"partial":'}}]}
+        self.replies = [(200, {}, cutoff)]
+        with self.assertRaisesRegex(ProviderError, "output token limit") as failure:
+            await self.make_client(openrouter_key="", groq_free_plan=True).complete("Generate JSON")
+        self.assertFalse(failure.exception.retryable)
+        self.assertEqual(len(self.requests), 1)
+
     async def test_upstream_rate_limit_switches_to_another_openrouter_free_model(self):
         upstream = {"metadata": {"limit_source": "upstream_provider_shared_pool"}}
         self.replies = [(429, {"Retry-After": "120"}, upstream), (200, {}, None)]
         with patch("backend.llm.client.uniform", return_value=0):
-            await self.make_client().complete("Idea draft", response_schema=JudgeResult.model_json_schema())
+            await self.make_client().complete("Idea draft")
         self.assertEqual(self.models, ["baidu/ernie-5.5-flash-preview:free", "particle-ai/particle-1:free"])
-        self.assertTrue(all(json.loads(r.content)["provider"]["require_parameters"] for r in self.requests))
 
     async def test_openrouter_minute_limit_waits_for_the_account_reset(self):
         minute = {"metadata": {"limit_source": "openrouter_free_tier_per_minute"}}
@@ -166,9 +182,9 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             "message": "Failed to generate JSON. private model output", "failed_generation": "private draft",
         })]
         with self.assertLogs("backend.llm.client", level="WARNING") as logs, self.assertRaises(ProviderError):
-            await self.client.complete("private prompt", log_context="Competitor Analysis | judge 2.1")
+            await self.client.complete("private prompt", log_context="Competitor Analysis | generation 2")
         output = "\n".join(logs.output)
-        self.assertIn("Competitor Analysis | judge 2.1", output)
+        self.assertIn("Competitor Analysis | generation 2", output)
         self.assertIn("json_validate_failed", output)
         self.assertIn("invalid_request_error", output)
         self.assertIn("response_format", output)

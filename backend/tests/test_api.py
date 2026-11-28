@@ -113,6 +113,23 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(next_provider.calls["startup_idea"], 0)
             self.assertEqual((await client.delete(url)).status_code, 204)
 
+    async def test_old_incomplete_checkpoint_remains_visible_without_resuming(self):
+        async with api(FixtureProvider()) as (app, client):
+            run_id = uuid4()
+            manager = app.state.runs
+            await manager.database.create(run_id, FOUNDER)
+            await manager.graph.ainvoke({"founder": FOUNDER}, graph_config(run_id))
+            checkpoint = await manager.graph.aget_state(graph_config(run_id))
+            self.assertTrue(checkpoint.interrupts)
+            pending = checkpoint.interrupts[0]
+            url = f"/api/v1/runs/{run_id}"
+            archive = await wait_for(client, run_id, "archived")
+            self.assertIsNone(archive["review"])
+            self.assertTrue(next(step for step in archive["steps"] if step["id"] == "problem_refined")["content"])
+            approval = await client.post(f"{url}/resume", json={"review_id": pending.id, "decision": "approve"})
+            self.assertEqual(approval.status_code, 409)
+            self.assertEqual((await client.delete(url)).status_code, 204)
+
     async def test_invalid_submission_and_cross_origin_write_are_rejected(self):
         async with api(FixtureProvider()) as (app, client):
             self.assertEqual((await client.post("/api/v1/runs", json={"problem": "short"})).status_code, 422)

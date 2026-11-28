@@ -7,7 +7,7 @@ from langgraph.types import Command
 
 from backend.agents.types import is_web_url
 from backend.graph.agents import AGENTS
-from backend.graph.workflow import PRICING
+from backend.graph.workflow import PRICING, WORKFLOW_VERSION
 
 LOGGER = logging.getLogger(__name__)
 AGENT_STATUS = {"agent_started": "running", "agent_retrying": "retrying"}
@@ -40,6 +40,8 @@ class RunManager:
         self.lock = asyncio.Lock()
 
     def start(self, run_id, graph_input, *, resumed=False):
+        if not resumed:
+            graph_input = {**graph_input, "workflow_version": WORKFLOW_VERSION}
         execution = Execution(resumed=resumed)
         self.active[run_id] = execution
         execution.task = asyncio.create_task(self.execute(run_id, graph_input, execution))
@@ -127,9 +129,10 @@ class RunManager:
             return False
         run_id = row["run_id"]
         checkpoint = await self.graph.aget_state(graph_config(run_id))
-        if decision is None and checkpoint_status(checkpoint) == "interrupted":
+        status = checkpoint_status(checkpoint)
+        if decision is None and status == "interrupted":
             self.start(run_id, None, resumed=True)
-        elif (decision is not None and checkpoint.interrupts
+        elif (decision is not None and status == "awaiting_review"
               and checkpoint.interrupts[0].id == decision.review_id):
             self.start(run_id, Command(resume={decision.review_id: decision.model_dump()}), resumed=True)
         else:
@@ -138,6 +141,8 @@ class RunManager:
 
 
 def checkpoint_status(checkpoint):
+    if (checkpoint.interrupts or checkpoint.next) and checkpoint.values.get("workflow_version") != WORKFLOW_VERSION:
+        return "archived"
     if checkpoint.interrupts:
         return "awaiting_review"
     if checkpoint.next:

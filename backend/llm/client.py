@@ -32,6 +32,7 @@ PROVIDER_WARNINGS = {
     "account_minute_limit": "OpenRouter's per-minute free-request limit is active. Try again after the limit resets.",
     "upstream_rate_limit": "The free model's upstream provider is at capacity. Try again shortly.",
     "rate_limited": "The AI provider is rate limiting requests. Try again shortly.",
+    "output_limit": "The available model responses were cut off at the output token limit.",
 }
 RETRYABLE_FAILURES = {
     "account_daily_limit", "account_minute_limit", "upstream_rate_limit", "rate_limited", "timeout", "transient",
@@ -156,8 +157,7 @@ class ProviderClient:
     def configured(self):
         return any(self.keys.values())
 
-    async def complete(self, prompt, *, system=SYSTEM_PROMPT, temperature=0.7, max_tokens=4096,
-                       response_schema=None, log_context="", tier="standard"):
+    async def complete(self, prompt, *, max_tokens=4096, log_context="", tier="standard"):
         label = f"[{log_context}] " if log_context else ""
         if len(prompt.encode("utf-8")) > 100_000 or not 0 < max_tokens <= 8192:
             LOGGER.warning("%sModel request exceeded the local prompt or completion limit", label)
@@ -172,7 +172,7 @@ class ProviderClient:
                 raise ProviderError(PROVIDER_WARNINGS[self.openrouter_limit], retryable=True,
                                     retry_after_seconds=openrouter_wait)
             raise ProviderError("No free provider is configured.")
-        messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}]
         deadline = monotonic() + self.timeout
         route = 0
         category = None
@@ -184,13 +184,7 @@ class ProviderClient:
                 break
             provider, model = destinations[route]
             token_field = "max_tokens" if provider == "openrouter" else "max_completion_tokens"
-            body = {"model": model, "messages": messages, "temperature": temperature, token_field: max_tokens}
-            if response_schema is not None:
-                body["response_format"] = {"type": "json_schema", "json_schema": {
-                    "name": "judge_result", "strict": True, "schema": response_schema,
-                }}
-                if provider == "openrouter":
-                    body["provider"] = {"require_parameters": True}
+            body = {"model": model, "messages": messages, "temperature": 0.7, token_field: max_tokens}
             try:
                 async with asyncio.timeout(timeout):
                     response = await self.client.post(
@@ -255,8 +249,13 @@ class ProviderClient:
                 if not content.strip() or finish_reason != "stop":
                     LOGGER.warning("%s%s model=%r finish_reason=%r response_characters=%d",
                                    label, provider, model, finish_reason, len(content))
-                return content
-        if category in {"account_daily_limit", "account_minute_limit"} and groq_retry is not None:
+                if finish_reason != "length":
+                    return content
+                category, hint = "output_limit", 0
+                if route + 1 >= len(destinations):
+                    break
+                route += 1
+        if category in {"account_daily_limit", "account_minute_limit", "output_limit"} and groq_retry is not None:
             groq_category, groq_resume_at = groq_retry
             groq_wait = max(0, groq_resume_at - monotonic())
             if not hint or groq_wait < hint:

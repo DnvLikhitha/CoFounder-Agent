@@ -8,13 +8,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from backend.agents.types import Research
-from backend.evaluation import judge_system
 from backend.graph.agents import AGENTS
 
 OUTPUTS = json.loads(Path(__file__).with_name("fixtures").joinpath("agent_outputs.json").read_text(encoding="utf-8"))
 BY_LABEL = {spec.label: name for name, spec in AGENTS.items()}
-PASS = {"passed": True, "relevance": 2, "completeness": 2, "consistency": 2, "grounding": 2,
-        "issues": [], "feedback": ""}
 SOURCE = {"url": "https://example.org/campus-report", "title": "Campus internship report",
           "snippet": "The report describes demand and lists CareerFork.", "date": "2026-01-01"}
 FRED = {"url": "https://fred.stlouisfed.org/series/FEDFUNDS", "title": "Federal Funds Rate",
@@ -65,17 +62,15 @@ def forecast(tiers):
 
 
 class FixtureProvider:
-    def __init__(self, *, pause=0.02, fail_agent=None, gate_agent=None, judge_invalid=False, retry_pricing=False,
+    def __init__(self, *, pause=0.02, fail_agent=None, gate_agent=None, retry_pricing=False,
                  parallel_pair=()):
         self.pause = pause
         self.fail_agent = fail_agent
         self.gate_agent = gate_agent
-        self.judge_invalid = judge_invalid
         self.retry_pricing = retry_pricing
         self.gate = asyncio.Event()
         self.entered = asyncio.Event()
         self.calls = Counter()
-        self.judged = Counter()
         self.prompts = {}
         self.running = set()
         self.parallel = set()
@@ -83,19 +78,7 @@ class FixtureProvider:
         self.parallel_started = asyncio.Event()
         self.pricing = deepcopy(OUTPUTS["pricing_strategy"]["tiers"])
 
-    async def complete(self, prompt, *, system="", **options):
-        if options.get("response_schema") is not None:
-            data = json.loads(prompt)
-            agent = data["agent"]
-            assert system == judge_system(agent)
-            self.judged[agent] += 1
-            if self.judge_invalid and agent == "mvp_roadmap":
-                return '{"passed":true}'
-            if self.retry_pricing and agent == "pricing_strategy" and self.judged[agent] == 1:
-                return json.dumps({**PASS, "passed": False, "completeness": 0,
-                                   "issues": ["Describe the annual discount."],
-                                   "feedback": "Explain the annual discount in pricing_rationale."})
-            return json.dumps(PASS)
+    async def complete(self, prompt, *, max_tokens=4096, log_context="", tier="standard"):
         agent = BY_LABEL[prompt.splitlines()[0].removeprefix("Agent: ")]
         self.calls[agent] += 1
         self.prompts[agent] = prompt
@@ -125,6 +108,9 @@ class FixtureProvider:
             output["feature_components"] = {feature["feature"]: "Search service"
                                             for feature in OUTPUTS["product_design"]["must_have_features"]}
         if agent == "pricing_strategy":
+            if self.retry_pricing and self.calls[agent] == 1:
+                first_tier = output["tiers"][0]
+                first_tier["price_annual_usd"] = first_tier["price_monthly_usd"] * 12 + 1
             if "Founder request for pricing changes" in prompt:
                 output["tiers"][0].update(price_monthly_usd=100, price_annual_usd=1100)
             self.pricing = output["tiers"]
