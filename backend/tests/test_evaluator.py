@@ -3,6 +3,7 @@ from copy import deepcopy
 import json
 import unittest
 
+from backend.agents.forecast import ForecastInputError, calculate_forecast
 from backend.evaluation import citations_for, deterministic_issues, forecast_issues, validate_output
 from backend.tests.provider_fixture import OUTPUTS, SOURCE, forecast
 
@@ -32,6 +33,46 @@ class EvaluationTests(unittest.TestCase):
                 self.assertIn(error, forecast_issues(bad, pricing)[0])
         pricing["tiers"][0]["price_annual_usd"] -= 100
         self.assertIn("approved prices", forecast_issues(output, pricing)[0])
+
+    def test_forecast_calculates_rounded_totals_from_approved_billing_plans(self):
+        pricing = {"tiers": [
+            {"tier_name": "Student", "price_monthly_usd": 10, "price_annual_usd": 100},
+            {"tier_name": "Campus", "price_monthly_usd": 20, "price_annual_usd": 200},
+        ]}
+        inputs = {
+            "assumptions": {"growth": "Illustrative"},
+            "monthly_projections": [
+                {"month": month, "tier_customers": {}, "total_costs_usd": 15, "direct_costs_usd": 5}
+                for month in range(1, 13)
+            ],
+            "ltv_usd": 100, "cac_usd": 30,
+        }
+        inputs["monthly_projections"][-1].update(
+            tier_customers={"Student": {"monthly": 1, "annual": 1}, "Campus": {"monthly": 1, "annual": 0}},
+            mrr_usd=999,
+        )
+        candidate, errors = validate_output("financial_projections", json.dumps(inputs))
+        self.assertEqual(errors, [])
+        output = calculate_forecast(candidate, pricing)
+        self.assertEqual(forecast_issues(output, pricing), [])
+        last_month = output["monthly_projections"][-1]
+        self.assertEqual(last_month["total_customers"], 3)
+        self.assertEqual(last_month["mrr_usd"], 38.33)
+        self.assertEqual(last_month["gross_profit_usd"], 33.33)
+        self.assertEqual(last_month["net_profit_usd"], 23.33)
+        self.assertEqual(last_month["cumulative_loss_usd"], -141.67)
+        self.assertEqual(output["total_12mo_revenue_usd"], 38.33)
+        self.assertEqual(output["total_12mo_costs_usd"], 180)
+        self.assertEqual(output["arr_month_12_usd"], 460)
+        self.assertEqual(output["breakeven_month"], 12)
+        self.assertEqual(output["ltv_cac_ratio"], 3.33)
+
+        candidate["monthly_projections"][0]["tier_customers"] = {"Unapproved": {"monthly": 1, "annual": 0}}
+        with self.assertRaisesRegex(ForecastInputError, "Month 1 tier_customers"):
+            calculate_forecast(candidate, pricing)
+        del inputs["monthly_projections"][0]["tier_customers"]
+        self.assertIn("monthly_projections.0.tier_customers: Field required",
+                      validate_output("financial_projections", json.dumps(inputs))[1])
 
     def test_citations_require_a_real_claim_and_retrieved_url(self):
         uri = SOURCE["url"]

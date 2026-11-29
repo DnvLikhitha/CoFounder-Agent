@@ -1,7 +1,7 @@
 """Backend-only configuration for local execution."""
 from pathlib import Path
 
-from pydantic import Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent
@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     openrouter_api_key: SecretStr = SecretStr("")
     groq_api_key: SecretStr = SecretStr("")
     groq_free_plan: bool = False
+    google_ai_api_key: SecretStr = Field(default=SecretStr(""), validation_alias=AliasChoices(
+        "GOOGLE_AI_API_KEY", "GOOGLE_AI_API_KRY", "GEMINI_API_KEY",
+    ))
+    google_ai_free_plan: bool = False
     serpapi_api_key: SecretStr = SecretStr("")
     fred_api_key: SecretStr = SecretStr("")
     evaluation_retries: int = Field(default=2, ge=0, le=2)

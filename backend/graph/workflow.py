@@ -11,6 +11,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import JsonValue
 
+from backend.agents.forecast import ForecastInputError, calculate_forecast
 from backend.agents.types import Research, Source
 from backend.context import AgentInputs
 from backend.evaluation import RESEARCH_AGENTS, citations_for, deterministic_issues, validate_output
@@ -83,18 +84,6 @@ INVESTOR_GUIDANCE = (
     "\nUse only supplied business and financial values. Label estimates and projections. Omit unavailable claims. "
     "Do not invent traction, team members, funding, or sources."
 )
-FORECAST_GUIDANCE = (
-    "\nUse the founder-approved tier prices below. Include pricing_assumptions keyed by exact tier name and "
-    "copy each price_monthly_usd and price_annual_usd. For each month include tier_customers keyed by tier "
-    "with nonnegative integer monthly and annual customer counts adding up to total_customers. "
-    "Use subscription revenue only and explain excluded revenue. Calculate mrr_usd and revenue_usd as monthly "
-    "customers times monthly price plus annual customers times annual price divided by 12. Round to cents. "
-    "Derive net_profit_usd from revenue minus total_costs_usd and cumulative_loss_usd from the sum of net "
-    "profit to date. Explain that cumulative operating profit is a simplified planning measure. "
-    "Break-even is the first revenue-generating month with nonnegative net profit, or 0. "
-    "Total the monthly revenue and costs. Set year-end ARR to the final month's annualized amount before "
-    "rounding MRR. Derive LTV/CAC consistently or set it to null."
-)
 
 
 def agent_graph(agent_id, spec, llm, retries):
@@ -153,8 +142,6 @@ def agent_graph(agent_id, spec, llm, retries):
         if agent_id == "tech_architecture":
             prompt += (" Add feature_components mapping each exact must-have product feature to the component that "
                        "supports it: " + json.dumps([row["feature"] for row in upstream["product_design"]["must_have_features"]]))
-        if agent_id == "financial_projections":
-            prompt += FORECAST_GUIDANCE + "\nApproved tiers: " + json.dumps(upstream[PRICING]["tiers"])
         if agent_id == "risk_register":
             prompt += "\nUse distinct risk IDs and lowercase high, medium or low for probability and impact."
         if state.get("founder_feedback"):
@@ -184,6 +171,13 @@ def agent_graph(agent_id, spec, llm, retries):
         content, errors = validate_output(agent_id, state["candidate"])
         if errors:
             return rejected(state, "schema", errors, history)
+        if agent_id == "financial_projections":
+            try:
+                content = calculate_forecast(content, state["upstream"][PRICING])
+            except ForecastInputError as exc:
+                return rejected(state, "deterministic", [str(exc)], history)
+            except ArithmeticError:
+                return rejected(state, "deterministic", ["Forecast inputs exceed the supported financial range."], history)
         sources = state["sources"]
         declared = content.pop("evidence_claims", []) if isinstance(content, dict) else []
         if isinstance(content, dict):

@@ -6,7 +6,7 @@ import re
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
-from backend.agents.forecast import reviewed_forecast_error
+from backend.agents.forecast import money, reviewed_forecast_error
 from backend.agents.investor_metrics import investor_metrics
 from backend.graph.agents import AGENTS
 
@@ -84,10 +84,6 @@ def citations_for(content, declared, sources):
         if isinstance(path, str) and path in paths and isinstance(url, str) and url in urls and (path, url) not in pairs:
             pairs.append((path, url))
     return [{"claim_path": path, "source_url": url} for path, url in pairs]
-
-
-def money(value):
-    return Decimal(str(value))
 
 
 def forecast_issues(content, pricing):

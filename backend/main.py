@@ -41,7 +41,10 @@ def create_app(config=settings, *, provider=None):
                 http = await stack.enter_async_context(httpx.AsyncClient())
                 llm = ProviderClient(config, http)
                 if not llm.configured:
-                    raise RuntimeError("Set OPENROUTER_API_KEY or enable GROQ_FREE_PLAN with a free Groq key.")
+                    raise RuntimeError(
+                        "Set OPENROUTER_API_KEY or configure a free project key with GROQ_FREE_PLAN "
+                        "or GOOGLE_AI_FREE_PLAN enabled."
+                    )
             pool = await stack.enter_async_context(database_pool(url))
             try:
                 async with pool.connection() as conn:

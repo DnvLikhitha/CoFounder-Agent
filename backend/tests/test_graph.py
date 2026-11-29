@@ -121,8 +121,11 @@ class GraphTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(provider.calls, {agent: 3 if agent == "pricing_strategy" else 1 for agent in AGENTS})
         self.assertIn("CFO with 15 years", provider.prompts["financial_projections"])
         self.assertIn("Competitive Intelligence Analyst", provider.prompts["competitor_analysis"])
-        self.assertEqual(final["outcomes"]["financial_projections"]["content"]["pricing_assumptions"]["Campus Pilot"]
-                         ["price_monthly_usd"], 100)
+        forecast = final["outcomes"]["financial_projections"]["content"]
+        self.assertEqual(forecast["pricing_assumptions"]["Campus Pilot"]["price_monthly_usd"], 100)
+        self.assertEqual(forecast["monthly_projections"][0]["mrr_usd"], 91.67)
+        self.assertEqual(forecast["monthly_projections"][0]["net_profit_usd"], -708.33)
+        self.assertEqual(forecast["arr_month_12_usd"], 13800)
 
     async def test_retries_are_bounded_and_dependents_skip_unverified_output(self):
         provider = FixtureProvider(fail_agent="pricing_strategy")
