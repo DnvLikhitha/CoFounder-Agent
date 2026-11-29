@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from backend import agents
 from backend.agents import outputs
+from backend.agents.forecast import ForecastInputs
 
 
 @dataclass(frozen=True)
@@ -38,7 +39,7 @@ AGENTS = {
     "pricing_strategy": Agent(("startup_idea", "business_model"), ("competitor_analysis", "customer_personas"),
                               outputs.Pricing, agents.agent8_pricing, "Pricing Strategy"),
     "financial_projections": Agent(("startup_idea", "market_research", "business_model", "pricing_strategy"), (),
-                                   outputs.Financials, agents.agent9_financials, "Financial Projections"),
+                                   ForecastInputs, agents.agent9_financials, "Financial Projections"),
     "risk_register": Agent(("startup_idea", "business_model"), (), outputs.RiskRegister,
                             agents.agent10_risk, "Risk Analyst"),
     "tech_architecture": Agent(("startup_idea", "product_design"), ("market_research",),

@@ -1,4 +1,4 @@
-"""Bounded requests through Groq and OpenRouter's chat completions APIs."""
+"""Bounded requests through OpenAI-compatible chat completions APIs."""
 import asyncio
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -15,12 +15,24 @@ ATTEMPT_TIMEOUT = 20
 ENDPOINTS = {
     "groq": "https://api.groq.com/openai/v1/chat/completions",
     "openrouter": "https://openrouter.ai/api/v1/chat/completions",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
 }
 MODELS = {
-    "standard": {"groq": "openai/gpt-oss-20b", "openrouter": "baidu/ernie-5.5-flash-preview:free"},
-    "complex": {"groq": "openai/gpt-oss-120b", "openrouter": "nvidia/nemotron-3.5-super-vl:free"},
+    "standard": {
+        "groq": "openai/gpt-oss-20b",
+        "openrouter": "baidu/ernie-5.5-flash-preview:free",
+        "gemini": "gemini-3.5-flash-lite",
+    },
+    "complex": {
+        "groq": "openai/gpt-oss-120b",
+        "openrouter": "nvidia/nemotron-3.5-super-vl:free",
+        "gemini": "gemini-3.6-flash",
+    },
 }
-PROVIDER_ORDER = {"standard": ("groq", "openrouter"), "complex": ("openrouter", "groq")}
+PROVIDER_ORDER = {
+    "standard": ("groq", "openrouter", "gemini"),
+    "complex": ("gemini", "openrouter", "groq"),
+}
 OPENROUTER_STANDARD_BACKUP = "particle-ai/particle-1:free"
 OPENROUTER_LIMITS = {
     "openrouter_free_tier_daily": "account_daily_limit",
@@ -130,6 +142,8 @@ def classify_error(exc, provider):
         return "quota_unavailable"
     if status == 404:
         return "model_unavailable"
+    if provider == "gemini" and status in {401, 403}:
+        return "provider_unavailable"
     if status in {400, 403}:
         try:
             code = exc.response.json()["error"]["code"]
@@ -149,6 +163,7 @@ class ProviderClient:
         self.keys = {
             "openrouter": settings.openrouter_api_key.get_secret_value().strip(),
             "groq": settings.groq_api_key.get_secret_value().strip() if settings.groq_free_plan else "",
+            "gemini": settings.google_ai_api_key.get_secret_value().strip() if settings.google_ai_free_plan else "",
         }
         self.openrouter_limit = None
         self.openrouter_resume_at = 0.0
@@ -177,14 +192,16 @@ class ProviderClient:
         route = 0
         category = None
         hint = 0
-        groq_retry = None
+        provider_retries = {}
         for index in range(ATTEMPTS):
             timeout = min(ATTEMPT_TIMEOUT, deadline - monotonic())
             if timeout <= 0:
                 break
             provider, model = destinations[route]
-            token_field = "max_tokens" if provider == "openrouter" else "max_completion_tokens"
+            token_field = "max_completion_tokens" if provider == "groq" else "max_tokens"
             body = {"model": model, "messages": messages, "temperature": 0.7, token_field: max_tokens}
+            if provider == "gemini":
+                body["reasoning_effort"] = "low"
             try:
                 async with asyncio.timeout(timeout):
                     response = await self.client.post(
@@ -216,8 +233,8 @@ class ProviderClient:
                     now = datetime.now(timezone.utc)
                     midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
                     hint = (midnight - now).total_seconds()
-                if provider == "groq" and category in RETRYABLE_FAILURES:
-                    groq_retry = (category, monotonic() + hint)
+                if provider != "openrouter" and category in RETRYABLE_FAILURES:
+                    provider_retries[provider] = (category, monotonic() + hint)
                 if provider == "openrouter" and category in {"account_daily_limit", "account_minute_limit"} and hint:
                     reset_at = monotonic() + hint
                     if reset_at >= self.openrouter_resume_at:
@@ -225,19 +242,21 @@ class ProviderClient:
                         self.openrouter_resume_at = reset_at
                 if category == "permanent" or index == ATTEMPTS - 1:
                     break
-                provider_wide = category in {"account_daily_limit", "account_minute_limit", "quota_unavailable"}
+                provider_wide = category in {"account_daily_limit", "account_minute_limit", "quota_unavailable",
+                                             "provider_unavailable"}
                 next_route = next((target for target in range(route + 1, len(destinations))
                                    if not provider_wide or destinations[target][0] != provider), route)
-                switch = category in {"account_daily_limit", "account_minute_limit", "quota_unavailable",
-                                      "model_unavailable", "upstream_rate_limit", "rate_limited"}
+                switch = provider_wide or category in {"model_unavailable", "upstream_rate_limit", "rate_limited"}
+                remaining_providers = {name for name, _ in destinations[route:]}
                 if category == "rate_limited" and hint and destinations[next_route][0] == provider:
                     switch = False  # An unclassified limit with a wait may apply to the whole provider.
-                elif index == ATTEMPTS - 2:
+                elif index == ATTEMPTS - 2 or len(remaining_providers) >= ATTEMPTS - index:
+                    # Leave an attempt for each remaining provider when the budget is tight.
                     switch = True
                 if switch and next_route != route:
                     route = next_route
                     hint = 0
-                elif category in {"account_daily_limit", "quota_unavailable", "model_unavailable"}:
+                elif category in {"account_daily_limit", "quota_unavailable", "model_unavailable", "provider_unavailable"}:
                     break
                 elif category == "account_minute_limit" and not hint:
                     break
@@ -255,11 +274,11 @@ class ProviderClient:
                 if route + 1 >= len(destinations):
                     break
                 route += 1
-        if category in {"account_daily_limit", "account_minute_limit", "output_limit"} and groq_retry is not None:
-            groq_category, groq_resume_at = groq_retry
-            groq_wait = max(0, groq_resume_at - monotonic())
-            if not hint or groq_wait < hint:
-                category, hint = groq_category, groq_wait
+        if category in {"account_daily_limit", "account_minute_limit", "output_limit"} and provider_retries:
+            retry_category, resume_at = min(provider_retries.values(), key=lambda retry: retry[1])
+            wait = max(0, resume_at - monotonic())
+            if not hint or wait < hint:
+                category, hint = retry_category, wait
         raise ProviderError(
             PROVIDER_WARNINGS.get(category, "The configured free providers could not complete the request."),
             retryable=category in RETRYABLE_FAILURES, retry_after_seconds=hint,

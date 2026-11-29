@@ -3,6 +3,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 import json
+import os
 import unittest
 from unittest.mock import patch
 
@@ -34,9 +35,10 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         self.http = await self.enterAsyncContext(httpx.AsyncClient(transport=httpx.MockTransport(transport)))
         self.client = self.make_client(groq_free_plan=True)
 
-    def make_client(self, *, groq_free_plan=False, openrouter_key="openrouter-key"):
+    def make_client(self, *, groq_free_plan=False, openrouter_key="openrouter-key", google_ai_free_plan=False):
         return ProviderClient(Settings(_env_file=None, openrouter_api_key=openrouter_key,
-                                       groq_api_key="groq-key", groq_free_plan=groq_free_plan), self.http)
+                                       groq_api_key="groq-key", groq_free_plan=groq_free_plan,
+                                       GOOGLE_AI_API_KEY="gemini-key", google_ai_free_plan=google_ai_free_plan), self.http)
 
     @property
     def models(self):
@@ -64,6 +66,47 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         body = json.loads(request.content)
         self.assertEqual(body["max_completion_tokens"], 4096)
         self.assertNotIn("response_format", body)
+
+    async def test_gemini_environment_aliases_require_the_free_plan_opt_in(self):
+        for key_name in ("GOOGLE_AI_API_KEY", "GOOGLE_AI_API_KRY", "GEMINI_API_KEY"):
+            with self.subTest(key_name=key_name), patch.dict(os.environ, {key_name: "gemini-key"}, clear=True):
+                settings = Settings(_env_file=None)
+                self.assertEqual(settings.google_ai_api_key.get_secret_value(), "gemini-key")
+                self.assertFalse(ProviderClient(settings, self.http).configured)
+                with patch.dict(os.environ, {"GOOGLE_AI_FREE_PLAN": "true"}):
+                    self.assertTrue(ProviderClient(Settings(_env_file=None), self.http).configured)
+
+    async def test_gemini_only_uses_compatible_chat_completions_for_each_tier(self):
+        client = self.make_client(openrouter_key="", google_ai_free_plan=True)
+        self.replies = [(200, {}, None)] * 2
+        self.assertEqual(await client.complete("draft"), "{}")
+        self.assertEqual(await client.complete("forecast", tier="complex", max_tokens=8192), "{}")
+        self.assertEqual(self.models, ["gemini-3.5-flash-lite", "gemini-3.6-flash"])
+        for request, max_tokens in zip(self.requests, (4096, 8192)):
+            self.assertEqual(str(request.url), ENDPOINTS["gemini"])
+            self.assertEqual(request.headers["Authorization"], "Bearer gemini-key")
+            body = json.loads(request.content)
+            self.assertEqual(body["max_tokens"], max_tokens)
+            self.assertEqual(body["reasoning_effort"], "low")
+
+    async def test_three_provider_routes_leave_an_attempt_for_gemini(self):
+        client = self.make_client(groq_free_plan=True, google_ai_free_plan=True)
+        self.replies = [(503, {}, "unavailable"), (429, {"Retry-After": "120"}, "rate_limit"), (200, {}, None)]
+        with patch("backend.llm.client.uniform", return_value=0), self.assertLogs("backend.llm.client"):
+            self.assertEqual(await client.complete("Generate JSON"), "{}")
+        self.assertEqual(self.models, ["openai/gpt-oss-20b", "baidu/ernie-5.5-flash-preview:free", "gemini-3.5-flash-lite"])
+        for request in self.requests:
+            self.assertEqual(json.loads(request.content)["messages"][-1]["content"], "Generate JSON")
+
+    async def test_complex_gemini_rate_limit_or_access_failure_falls_back(self):
+        client = self.make_client(groq_free_plan=True, google_ai_free_plan=True)
+        for status in (429, 403):
+            with self.subTest(status=status):
+                self.requests.clear()
+                self.replies = [(status, {"Retry-After": "120"}, "rejected"), (200, {}, None)]
+                with patch("backend.llm.client.uniform", return_value=0), self.assertLogs("backend.llm.client"):
+                    self.assertEqual(await client.complete("forecast", tier="complex"), "{}")
+                self.assertEqual(self.models, ["gemini-3.6-flash", "nvidia/nemotron-3.5-super-vl:free"])
 
     async def test_model_tier_survives_a_cross_provider_rate_limit(self):
         self.replies = [(429, {"Retry-After": "120"}, "rate_limit"), (200, {}, None)]

@@ -117,7 +117,13 @@ class FixtureProvider:
         if agent == "financial_projections":
             marker = "\nApproved tiers: "
             tiers, _ = json.JSONDecoder().raw_decode(prompt.split(marker, 1)[1])
-            return json.dumps(forecast(tiers))
+            full_forecast = forecast(tiers)
+            inputs = {key: full_forecast[key] for key in ("assumptions", "ltv_usd", "cac_usd")}
+            inputs["monthly_projections"] = [
+                {key: row[key] for key in ("month", "tier_customers", "total_costs_usd")}
+                for row in full_forecast["monthly_projections"]
+            ]
+            return json.dumps(inputs)
         if agent in {"pitch_deck", "executive_summary"}:
             financials = forecast(self.pricing)
             stats = {"arr_month_12_usd": financials["arr_month_12_usd"],

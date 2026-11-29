@@ -2,7 +2,7 @@
 
 CoFounder-Agent turns a startup problem into a research-backed plan. Enter a problem and optionally an industry and geography. Sixteen agents develop the product, business, technical, and investor materials. Review the proposed pricing before the financial forecast runs, then browse results or download the plan.
 
-The local application uses React, Vite, JavaScript, FastAPI, LangGraph, Pydantic, and PostgreSQL on Supabase. OpenRouter and opt-in Groq Free plan access generate agent outputs. SerpAPI supplies search results and FRED supplies macroeconomic observations. ReportLab and python-pptx generate PDF and PowerPoint files.
+The local application uses React, Vite, JavaScript, FastAPI, LangGraph, Pydantic, and PostgreSQL on Supabase. OpenRouter and opt-in Groq and Gemini free-tier access generate agent outputs. SerpAPI supplies search results and FRED supplies macroeconomic observations. ReportLab and python-pptx generate PDF and PowerPoint files.
 
 ## Architecture
 
@@ -11,7 +11,7 @@ flowchart LR
     Browser["React + Vite"] <-->|"REST and SSE"| API["FastAPI"]
     API --> Graph["LangGraph in the API process"]
     Graph --> Agents["16 agent subgraphs"]
-    Agents --> Providers["OpenRouter and Groq generation"]
+    Agents --> Providers["OpenRouter, Groq, and Gemini generation"]
     Agents --> Research["SerpAPI and FRED"]
     API --> Meta["Supabase PostgreSQL · run metadata"]
     Graph --> Checkpoints["Supabase PostgreSQL · native async checkpointer"]
@@ -54,6 +54,8 @@ The [agent definitions](backend/graph/agents.py) list exact dependencies, includ
 1. Pydantic checks the required shape, types, and constraints before an output enters shared state.
 2. Deterministic rules check fields where a program can reliably compare them. Examples include market sizing units, source URLs and claim paths, roadmap ordering and duration, required product features in the architecture, pricing, subscription revenue, costs, net profit, cumulative operating results, and selected investor metrics.
 
+Financial Projections estimates active subscribers by tier and billing plan, along with monthly costs. The backend applies the founder-approved prices to calculate recognized subscription revenue, profit, year-end ARR, and break-even.
+
 LangGraph routes failed evaluations back to the affected agent with feedback. The default is two retries after the initial attempt. Outputs that exhaust retries are withheld. Required dependents skip their work, and agents with missing optional context may proceed with a warning. The run can still retain verified independent results and produce partial downloads.
 
 If an agent fails, check the FastAPI terminal. Each rejected attempt has a separate block with the agent name, run ID, failed check, retry decision, and one line per issue. Provider warnings include the agent, generation attempt, model, and HTTP status when available.
@@ -62,14 +64,14 @@ If providers are temporarily unavailable, LangGraph retries the affected generat
 
 The shared HTTP client routes each agent by task. Problem Refiner and Idea Generator are standard tasks. Market Research, Pricing Strategy, Financial Projections, Technical Architecture, Database Schema, Security and Compliance, Pitch Deck, and Executive Summary are complex tasks.
 
-| Tier | OpenRouter | Groq Free plan |
-| --- | --- | --- |
-| Standard | `baidu/ernie-5.5-flash-preview:free` | `openai/gpt-oss-20b` |
-| Complex | `nvidia/nemotron-3.5-super-vl:free` | `openai/gpt-oss-120b` |
+| Tier | OpenRouter | Groq Free plan | Gemini Free tier |
+| --- | --- | --- | --- |
+| Standard | `baidu/ernie-5.5-flash-preview:free` | `openai/gpt-oss-20b` | `gemini-3.5-flash-lite` |
+| Complex | `nvidia/nemotron-3.5-super-vl:free` | `openai/gpt-oss-120b` | `gemini-3.6-flash` |
 
-When Groq Free plan access is enabled, standard work prefers Groq and complex work prefers OpenRouter. Temporary failures and quota or availability errors can fall back to the other configured provider within the same tier. Retries are bounded and respect `Retry-After` when retrying the provider that returned it.
+Standard work tries Groq, OpenRouter, then Gemini. Complex work tries Gemini, OpenRouter, then Groq. The client skips providers that are disabled or missing credentials. Temporary failures and quota or availability errors can fall back within the same tier. Retries are bounded and respect `Retry-After` when retrying the provider that returned it.
 
-For a standard task, OpenRouter can also try `particle-ai/particle-1:free` when the primary model is unavailable or its upstream provider is at capacity. OpenRouter applies account limits across free models. The running backend remembers an account reset and skips OpenRouter on new requests until that reset. When Groq can be retried sooner, the workflow uses the shorter Groq cooldown.
+For a standard task with attempts remaining, OpenRouter can also try `particle-ai/particle-1:free` when the primary model is unavailable or its upstream provider is at capacity. OpenRouter applies account limits across free models. The running backend remembers an account reset and skips OpenRouter on new requests until that reset. When another provider can be retried sooner, the workflow uses the shorter cooldown.
 
 Source records retain the actual URLs, available titles, snippets, and dates. Claim links must point to retrieved URLs. Estimates and assumptions remain visible where relevant. Schema and deterministic checks establish structural and logical validity. Factual accuracy still depends on the quality of the supplied evidence.
 
@@ -96,8 +98,9 @@ Fill in `backend/.env`. If the file already exists, edit it directly. Use the Su
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Required. Supabase PostgreSQL connection string, including the project’s TLS settings. |
-| `OPENROUTER_API_KEY` | Enables OpenRouter's free model variants. Configure this or opt in to Groq Free plan access. |
+| `OPENROUTER_API_KEY` | Enables OpenRouter's free model variants. Configure at least one generation provider. |
 | `GROQ_API_KEY` and `GROQ_FREE_PLAN` | Optional. Set `GROQ_FREE_PLAN=true` only for a key from a Groq Free plan project. Groq model IDs are shared across plans. |
+| `GOOGLE_AI_API_KEY` and `GOOGLE_AI_FREE_PLAN` | Optional. Set `GOOGLE_AI_FREE_PLAN=true` only for a key from a Google AI Studio Free tier project. `GOOGLE_AI_API_KRY` and `GEMINI_API_KEY` are also accepted. [Google AI Studio projects](https://aistudio.google.com/projects) |
 | `SERPAPI_API_KEY` | Enables search evidence. |
 | `FRED_API_KEY` | Enables macroeconomic evidence. |
 | `EVALUATION_RETRIES` | Optional. Defaults to 2, accepts 0–2. |
