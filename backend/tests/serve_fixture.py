@@ -1,6 +1,7 @@
 """Run the real FastAPI app with test-only Groq and research responses."""
 import asyncio
 from contextlib import ExitStack
+import json
 import os
 
 import uvicorn
@@ -15,7 +16,12 @@ class BrowserProvider(FixtureProvider):
     async def complete(self, prompt, **options):
         if prompt.startswith("Agent: Risk Analyst") and "partial output check" in prompt:
             return "{}"
-        return await super().complete(prompt, **options)
+        result = await super().complete(prompt, **options)
+        if prompt.startswith("Agent: Executive Summary"):
+            summary = json.loads(result)
+            summary["executive_summary"] += " See the **pilot findings** in [the pilot report](https://example.com/pilot)."
+            return json.dumps(summary)
+        return result
 
 
 async def main():
@@ -25,7 +31,17 @@ async def main():
         for mock in mock_research():
             stack.enter_context(mock)
         config = Settings(_env_file=None, database_url=database)
-        app = create_app(config, provider=BrowserProvider(pause=0.1, retry_pricing=True))
+        provider = BrowserProvider(pause=0.1, retry_pricing=True, gate_agent="problem_refined")
+        app = create_app(config, provider=provider)
+
+        @app.middleware("http")
+        async def release_first_run_on_stream(request, call_next):
+            response = await call_next(request)
+            if response.headers.get("content-type", "").startswith("text/event-stream"):
+                # The browser drops its first connection before it reaches the API.
+                provider.gate.set()
+            return response
+
         server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=8001, access_log=False,
                                               timeout_graceful_shutdown=2))
         await server.serve()

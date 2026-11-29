@@ -1,58 +1,37 @@
 @import '@fontsource-variable/inter';
 
 :root {
-  color-scheme: light;
-  --background: #f8f7fa;
-  --bg-card: #fff;
-  --sidebar: #f0edf4;
-  --surface-muted: #f7f5fa;
-  --border: #e6dfeb;
-  --input-border: #c8bed1;
-  --text-primary: #21182a;
-  --text-secondary: #62566e;
-  --accent: #613da7;
-  --accent-hover: #482684;
-  --accent-dim: #eee7fa;
-  --on-accent: #fff;
-  --success: #1c624b;
-  --success-bg: #e6f3ec;
-  --danger: #962a45;
-  --danger-bg: #fae9ed;
-  --warning: #784812;
-  --warning-bg: #fcf0db;
-  --hero: #261638;
+  color-scheme: light dark;
+  --background: light-dark(#f8f7fa, #151118);
+  --bg-card: light-dark(#fff, #201926);
+  --sidebar: light-dark(#f0edf4, #1b151f);
+  --surface-muted: light-dark(#f7f5fa, #292030);
+  --border: light-dark(#e6dfeb, #3a2f43);
+  --input-border: light-dark(#c8bed1, #675773);
+  --text-primary: light-dark(#21182a, #f3ebf7);
+  --text-secondary: light-dark(#62566e, #c0b0ca);
+  --accent: light-dark(#613da7, #c4a7ff);
+  --accent-hover: light-dark(#482684, #d4bfff);
+  --accent-dim: light-dark(#eee7fa, #35274b);
+  --on-accent: light-dark(#fff, #241234);
+  --success: light-dark(#1c624b, #9adbba);
+  --success-bg: light-dark(#e6f3ec, #20382e);
+  --danger: light-dark(#962a45, #ffadc2);
+  --danger-bg: light-dark(#fae9ed, #462431);
+  --warning: light-dark(#784812, #f3c98d);
+  --warning-bg: light-dark(#fcf0db, #403120);
+  --hero: light-dark(#261638, #28173b);
   --hero-ink: #fff8ff;
   --hero-muted: #e0cfe9;
   --hero-line: #806497;
-  --hero-node: #39254d;
+  --hero-node: light-dark(#39254d, #3b2851);
   font-family: 'Inter Variable', Inter, system-ui, sans-serif;
   line-height: 1.55;
   font-size: 15px;
 }
 
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --background: #151118;
-  --bg-card: #201926;
-  --sidebar: #1b151f;
-  --surface-muted: #292030;
-  --border: #3a2f43;
-  --input-border: #675773;
-  --text-primary: #f3ebf7;
-  --text-secondary: #c0b0ca;
-  --accent: #c4a7ff;
-  --accent-hover: #d4bfff;
-  --accent-dim: #35274b;
-  --on-accent: #241234;
-  --success: #9adbba;
-  --success-bg: #20382e;
-  --danger: #ffadc2;
-  --danger-bg: #462431;
-  --warning: #f3c98d;
-  --warning-bg: #403120;
-  --hero: #28173b;
-  --hero-node: #3b2851;
-}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-width: 280px; background: var(--background); color: var(--text-primary); }

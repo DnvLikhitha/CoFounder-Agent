@@ -79,10 +79,15 @@ export function ArtifactContent({ kind, content }) {
   )
 }
 
+const markdownBlock = /(?:^|\n) {0,3}(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s?|`{3}|~{3})|\n\s*\|.*\|/
+const markdownInline = /\[[^\]\n]+\]\(|https?:\/\/|`+[^`\n]+`+|\*{1,3}\S[^\n*]*\*{1,3}|(?<!\w)_{1,3}\S[^\n_]*_{1,3}(?!\w)|~~[^~\n]+~~/
+
 function ReadableText({ value }) {
-  const hasBlocks = /(?:^|\n)(?:#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```)|\n\s*\|.*\|/.test(value)
-  if (!hasBlocks) return <span className="plain-content">{value}</span>
-  return <div className="markdown-body"><Markdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>{value}</Markdown></div>
+  const hasBlocks = markdownBlock.test(value)
+  if (!hasBlocks && !markdownInline.test(value)) return <span className="plain-content">{value}</span>
+  return <div className={hasBlocks ? 'markdown-body' : 'markdown-body plain-content'}>
+    <Markdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>{value}</Markdown>
+  </div>
 }
 
 function selectedFields(data, fields) {
