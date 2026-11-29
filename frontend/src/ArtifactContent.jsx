@@ -1,4 +1,7 @@
 import { useState } from 'react'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import { CopyButton } from './CopyButton.jsx'
 
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 })
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 })
@@ -60,7 +63,7 @@ const layouts = {
 
 export function ArtifactContent({ kind, content }) {
   if (!present(content)) return <p className="muted">This artifact has no content.</p>
-  if (typeof content === 'string') return <p className="plain-content">{content}</p>
+  if (typeof content === 'string') return <ReadableText value={content} />
   const Specialized = Object.hasOwn(renderers, kind) ? renderers[kind] : null
   const layout = Object.hasOwn(layouts, kind) ? layouts[kind] : null
   const fields = layout ? selectedFields(content, layout) : []
@@ -74,6 +77,12 @@ export function ArtifactContent({ kind, content }) {
       </details>
     </>
   )
+}
+
+function ReadableText({ value }) {
+  const hasBlocks = /(?:^|\n)(?:#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```)|\n\s*\|.*\|/.test(value)
+  if (!hasBlocks) return <span className="plain-content">{value}</span>
+  return <div className="markdown-body"><Markdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>{value}</Markdown></div>
 }
 
 function selectedFields(data, fields) {
@@ -100,7 +109,7 @@ function StructuredValue({ value }) {
   if (!present(value)) return <span className="muted">Not supplied</span>
   if (record(value)) return <Fields entries={Object.entries(value).map(([key, item]) => [key, label(key), item])} />
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'
-  if (typeof value === 'string') return <span className="plain-content">{value}</span>
+  if (typeof value === 'string') return <ReadableText value={value} />
   return typeof value === 'number' ? number.format(value) : String(value)
 }
 
@@ -234,7 +243,7 @@ function Database({ data }) {
   const sql = [data.sql_schema, data.raw_sql].find((value) => typeof value === 'string' && present(value))
   return <>
     <Fields entries={selectedFields(data, ['entities', 'relationships', 'indexes_created', 'rls_policies_notes', 'backup_strategy'])} />
-    <h5>SQL schema</h5>
+    <div className="result-heading"><h5>SQL schema</h5>{sql && <CopyButton value={sql} label="Copy SQL" />}</div>
     {sql ? <pre className="sql-preview"><code>{sql}</code></pre> : <p className="muted">No SQL schema was supplied.</p>}
   </>
 }

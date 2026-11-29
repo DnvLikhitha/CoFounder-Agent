@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { Check, ClipboardCheck, Pencil } from 'lucide-react'
 import { AgentResult } from './OutputSection.jsx'
 
 export function FounderReview({ review, client, runId, refresh }) {
@@ -26,8 +27,11 @@ export function FounderReview({ review, client, runId, refresh }) {
 
   return (
     <section className="panel review" aria-labelledby="review-heading">
-      <h2 id="review-heading">Review pricing strategy</h2>
-      <p className="muted">Financial projections will use the prices you approve.</p>
+      <div className="review-heading">
+        <span className="feature-icon"><ClipboardCheck aria-hidden="true" /></span>
+        <div><h2 id="review-heading">Review pricing strategy</h2>
+          <p className="muted">Financial projections will use the prices you approve.</p></div>
+      </div>
       <AgentResult step={{ ...review, id: 'pricing_strategy' }} />
       {error && <p className="notice error" role="alert">{error} <button onClick={refresh}>Refresh run</button></p>}
       {editing ? (
@@ -42,8 +46,8 @@ export function FounderReview({ review, client, runId, refresh }) {
         </form>
       ) : (
         <div className="actions">
-          <button className="primary" disabled={busy} onClick={() => submit('approve')}>Approve pricing</button>
-          <button disabled={busy} onClick={() => setEditing(true)}>Request changes</button>
+          <button className="primary" disabled={busy} onClick={() => submit('approve')}><Check size={16} aria-hidden="true" /> Approve pricing</button>
+          <button disabled={busy} onClick={() => setEditing(true)}><Pencil size={15} aria-hidden="true" /> Request changes</button>
         </div>
       )}
     </section>

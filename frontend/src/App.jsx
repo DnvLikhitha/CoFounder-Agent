@@ -1,41 +1,28 @@
-import { BrowserRouter, Link, NavLink, Route, Routes } from 'react-router-dom'
+import { lazy, Suspense } from 'react'
+import { BrowserRouter, Link, Route, Routes } from 'react-router-dom'
 import { HistoryPage } from './HistoryPage.jsx'
-import { InputForm } from './InputForm.jsx'
-import RunPage from './RunPage.jsx'
+import { NewRunPage } from './NewRunPage.jsx'
+import { Workspace } from './Workspace.jsx'
 import { createClient } from './lib/client.js'
 
 const client = createClient()
+const RunPage = lazy(() => import('./RunPage.jsx'))
 
 export default function App() {
   return (
     <BrowserRouter>
-      <a className="skip-link" href="#main" onClick={(event) => {
-        event.preventDefault()
-        document.getElementById('main')?.focus()
-      }}>Skip to content</a>
-      <header className="site-header">
-        <div className="site-header-inner">
-          <Link className="brand" to="/"><span aria-hidden="true">C</span> CoFounder Agent</Link>
-          <nav aria-label="Main navigation">
-            <NavLink end to="/">New run</NavLink>
-            <NavLink to="/history">History</NavLink>
-          </nav>
-        </div>
-      </header>
-      <main id="main" tabIndex={-1} className="page">
+      <Workspace>
         <Routes>
-          <Route path="/" element={
-            <section className="narrow">
-              <h1>Build your startup plan</h1>
-              <p className="muted">Describe the problem you want to solve. The agents will research it, develop a plan, and pause for your pricing review.</p>
-              <InputForm client={client} />
-            </section>
-          } />
+          <Route path="/" element={<NewRunPage client={client} />} />
           <Route path="/history" element={<HistoryPage client={client} />} />
-          <Route path="/run/:runId" element={<RunPage client={client} />} />
-          <Route path="*" element={<p>Page unavailable. <Link to="/">Start a run</Link></p>} />
+          <Route path="/run/:runId" element={
+            <Suspense fallback={<p className="loading-state" role="status">Loading run…</p>}><RunPage client={client} /></Suspense>
+          } />
+          <Route path="*" element={<section className="panel empty-state">
+            <h1>Page unavailable</h1><Link className="button primary" to="/">Start a run</Link>
+          </section>} />
         </Routes>
-      </main>
+      </Workspace>
     </BrowserRouter>
   )
 }

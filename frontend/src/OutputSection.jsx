@@ -1,4 +1,6 @@
 import { ArtifactContent } from './ArtifactContent.jsx'
+import { FileText, LibraryBig } from 'lucide-react'
+import { CopyButton } from './CopyButton.jsx'
 
 function safeUrl(value) {
   try {
@@ -42,21 +44,30 @@ export function AgentResult({ step }) {
   )
 }
 
-export function OutputSection({ steps, selected, select }) {
+export function OutputSection({ steps, selected, select, headingRef }) {
   const results = steps.filter((step) => step.content != null)
   const current = results.find((step) => step.id === selected) ??
     results.find((step) => step.id === 'executive_summary') ?? results.at(-1)
   return (
     <section className="panel output" aria-labelledby="output-heading">
-      <h2 id="output-heading">Startup plan</h2>
+      <div className="section-heading"><h2 id="output-heading" tabIndex={-1} ref={headingRef}><FileText size={18} aria-hidden="true" /> Startup plan results</h2></div>
       {current ? <>
-        <label htmlFor="agent-result">Agent result</label>
-        <select id="agent-result" className="input-surface" value={current.id} onChange={(event) => select(event.target.value)}>
-          {results.map((step) => <option key={step.id} value={step.id}>{step.label}</option>)}
-        </select>
-        <h3>{current.label}</h3>
+        <div className="result-toolbar">
+          <div className="result-selector">
+            <label htmlFor="agent-result">Agent result</label>
+            <select id="agent-result" className="input-surface" value={current.id} onChange={(event) => select(event.target.value)}>
+              {results.map((step) => <option key={step.id} value={step.id}>{step.label}</option>)}
+            </select>
+          </div>
+          {selected && <button className="follow-button" onClick={() => select(null)}>Follow new results</button>}
+        </div>
+        <div className="result-heading">
+          <h3>{current.label}</h3>
+          <CopyButton key={current.id} value={typeof current.content === 'string' ? current.content : JSON.stringify(current.content, null, 2)} />
+        </div>
         <AgentResult step={current} />
-      </> : <p className="muted">Accepted results appear here as agents finish.</p>}
+      </> : <div className="empty-state"><span className="feature-icon"><LibraryBig aria-hidden="true" /></span>
+        <p className="muted">Accepted results appear here as agents finish.</p></div>}
     </section>
   )
 }

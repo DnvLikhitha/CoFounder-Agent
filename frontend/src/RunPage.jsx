@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { ArrowDown, ArrowLeft, Download, LoaderCircle } from 'lucide-react'
 import { AgentProgressTracker, Status } from './AgentProgressTracker.jsx'
 import { FounderReview } from './FounderReview.jsx'
 import { OutputSection } from './OutputSection.jsx'
@@ -17,6 +18,7 @@ function Run({ client, runId }) {
   const [epoch, setEpoch] = useState(0)
   const [resumeError, setResumeError] = useState('')
   const [resuming, setResuming] = useState(false)
+  const outputHeading = useRef(null)
   const refresh = () => setEpoch((value) => value + 1)
 
   useEffect(() => {
@@ -40,17 +42,28 @@ function Run({ client, runId }) {
 
   const { run, connection, message } = view
   const exportable = ['succeeded', 'partial'].includes(run?.status) && run.steps.some((step) => step.content != null)
+  function jumpToOutput() {
+    outputHeading.current?.focus({ preventScroll: true })
+    outputHeading.current?.scrollIntoView({ block: 'start' })
+  }
   return (
     <>
-      <div className="section-heading"><h1>Startup plan</h1><Link to="/history">Run history</Link></div>
+      <div className="page-heading run-heading">
+        <div><Link className="text-link back-link" to="/history"><ArrowLeft size={16} aria-hidden="true" /> Run history</Link>
+          <h1>Startup plan</h1></div>
+        {run && <div className="actions">
+          <Status status={run.status} />
+          <button className="jump-output" onClick={jumpToOutput}>View results <ArrowDown size={15} aria-hidden="true" /></button>
+        </div>}
+      </div>
       {message && <p className={`notice ${connection === 'error' ? 'error' : ''}`} role={connection === 'error' ? 'alert' : 'status'}>
         {message} {connection === 'error' && <button onClick={refresh}>Reconnect</button>}
       </p>}
-      {!run && !message && <p role="status">Loading run…</p>}
+      {!run && !message && <p className="panel loading-state" role="status"><LoaderCircle className="spinner" aria-hidden="true" /> Loading run…</p>}
       {run && (
         <>
-          <section className="panel">
-            <div className="section-heading"><h2>Founder input</h2><Status status={run.status} /></div>
+          <section className="panel founder-input">
+            <h2>Founder input</h2>
             <p>{run.input.problem}</p>
             {(run.input.domain || run.input.geography) && <p className="muted">{[run.input.domain, run.input.geography].filter(Boolean).join(' · ')}</p>}
             {run.status === 'failed' && <p className="notice error" role="alert">This run ended before any results could be verified.</p>}
@@ -64,9 +77,12 @@ function Run({ client, runId }) {
           </section>
           {run.review && <FounderReview key={run.review.id} review={run.review} client={client} runId={runId} refresh={refresh} />}
           <div className="run-grid">
-            <AgentProgressTracker steps={run.steps} select={select} />
+            <AgentProgressTracker steps={run.steps} selected={selected} select={(id) => {
+              select(id)
+              jumpToOutput()
+            }} />
             <div>
-              <OutputSection steps={run.steps} selected={selected} select={select} />
+              <OutputSection steps={run.steps} selected={selected} select={select} headingRef={outputHeading} />
               {exportable && <Exports client={client} runId={runId} />}
             </div>
           </div>
@@ -109,7 +125,7 @@ function Exports({ client, runId }) {
   }
 
   return <section className="panel exports" aria-labelledby="exports-heading">
-    <h2 id="exports-heading">Export plan</h2>
+    <h2 id="exports-heading"><Download size={18} aria-hidden="true" /> Export plan</h2>
     <div className="actions">
       {Object.entries(exportLabels).map(([format, label]) => (
         <button key={format} disabled={state.busy} onClick={() => download(format)}>{label}</button>
