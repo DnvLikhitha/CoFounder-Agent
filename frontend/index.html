@@ -4,6 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Start a startup planning run and review its progress and outputs." />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      let savedTheme
+      try { savedTheme = localStorage.getItem('cofounder-theme') } catch { /* Use the system preference. */ }
+      const theme = savedTheme === 'light' || savedTheme === 'dark' ? savedTheme :
+        (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+      document.documentElement.dataset.theme = theme
+      document.querySelector('meta[name="color-scheme"]').content = theme
+    </script>
     <title>CoFounder Agent</title>
   </head>
   <body>

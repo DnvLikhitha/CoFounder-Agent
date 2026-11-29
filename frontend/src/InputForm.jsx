@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { ArrowUpRight, LoaderCircle } from 'lucide-react'
 import { createSubmissionKeys } from './lib/submission.js'
 
 const domains = ['General', 'SaaS', 'HealthTech', 'EdTech', 'FinTech', 'Marketplace', 'AI/ML', 'Consumer', 'B2B', 'Other']
@@ -49,18 +50,19 @@ export function InputForm({ client }) {
   }
 
   return (
-    <form className="panel" onSubmit={submit}>
+    <form className="run-input-form" onSubmit={submit} aria-busy={state.loading}>
       <fieldset disabled={state.loading}>
         <label htmlFor="problem">What problem are you solving?</label>
         <textarea
-          className="input-surface" id="problem" value={problem} rows={5} required maxLength={500}
+          className="input-surface problem-input" id="problem" value={problem} rows={4} required maxLength={500}
+          aria-invalid={state.error && problem.trim().length < 10 ? true : undefined}
           aria-describedby="problem-guide problem-length"
           placeholder="For example, students struggle to find internships that match their skills."
           onChange={(event) => setProblem(event.target.value)}
         />
-        <p id="problem-guide" className="field-help muted">Include who has the problem and how they handle it today.</p>
-        <div className="field-hint" id="problem-length">
-          <span>10–500 characters</span><span>{problem.length}/500</span>
+        <div className="field-hint">
+          <p id="problem-guide">Include who has the problem and how they handle it today.</p>
+          <span id="problem-length" aria-label={`${problem.length} of 500 characters`}>{problem.length}/500</span>
         </div>
         <div className="field-row">
           <div>
@@ -79,7 +81,9 @@ export function InputForm({ client }) {
         {state.error && <p className="notice error" role="alert">{state.error}</p>}
         {state.uncertain && <p className="muted">Retry the same input to recover the existing submission if it was accepted.</p>}
         <div className="actions submission-actions">
-          <button className="primary start-button">{state.loading ? 'Starting…' : state.uncertain ? 'Retry submission' : 'Generate startup plan'}</button>
+          <button className="primary start-button">{state.loading ? 'Starting…' : state.uncertain ? 'Retry submission' : 'Generate startup plan'}
+            {state.loading ? <LoaderCircle className="spinner" size={17} aria-hidden="true" /> : <ArrowUpRight size={17} aria-hidden="true" />}
+          </button>
           {state.uncertain && (
             <button type="button" onClick={() => {
               keys.reset()
